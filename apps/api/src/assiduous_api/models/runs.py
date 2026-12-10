@@ -1,0 +1,78 @@
+"""A plan run walks the pipeline; each stage execution is a StageRun awaiting human approval."""
+
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import (
+    BigInteger,
+    DateTime,
+    ForeignKey,
+    Identity,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column
+
+from assiduous_api.db.base import Base, Timestamps, UUIDPrimaryKey
+from assiduous_api.models._types import pg_enum
+from assiduous_api.models.enums import RunStatus, StageName
+
+
+class PlanRun(UUIDPrimaryKey, Timestamps, Base):
+    __tablename__ = "plan_runs"
+
+    company_id: Mapped[UUID] = mapped_column(
+        ForeignKey("companies.id", ondelete="CASCADE"), index=True
+    )
+    created_by_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    status: Mapped[RunStatus] = mapped_column(
+        pg_enum(RunStatus, "run_status"), default=RunStatus.PENDING
+    )
+    current_stage: Mapped[StageName] = mapped_column(
+        pg_enum(StageName, "stage_name"), default=StageName.INGESTION
+    )
+
+
+class StageRun(UUIDPrimaryKey, Timestamps, Base):
+    """One execution of one stage. Re-running a stage creates a new attempt (full history)."""
+
+    __tablename__ = "stage_runs"
+    __table_args__ = (UniqueConstraint("plan_run_id", "stage", "attempt"),)
+
+    plan_run_id: Mapped[UUID] = mapped_column(
+        ForeignKey("plan_runs.id", ondelete="CASCADE"), index=True
+    )
+    stage: Mapped[StageName] = mapped_column(pg_enum(StageName, "stage_name"))
+    attempt: Mapped[int] = mapped_column(Integer, default=1)
+    status: Mapped[RunStatus] = mapped_column(
+        pg_enum(RunStatus, "run_status"), default=RunStatus.PENDING
+    )
+    output: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    # Results of automatic validation (balance sheet balances, cash reconciles, citations...).
+    checks: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
+    error: Mapped[str | None] = mapped_column(Text)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    approved_by_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AgentEvent(Base):
+    """Append-only log of what an agent did; streamed live to the UI and kept for audit."""
+
+    __tablename__ = "agent_events"
+    __table_args__ = (Index("ix_agent_events_stage_run_id_id", "stage_run_id", "id"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    stage_run_id: Mapped[UUID] = mapped_column(ForeignKey("stage_runs.id", ondelete="CASCADE"))
+    type: Mapped[str] = mapped_column(String(50))  # e.g. "tool_call", "message", "check"
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )

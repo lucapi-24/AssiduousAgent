@@ -1,0 +1,13 @@
+[project]
+name = "fin-engine"
+version = "0.1.0"
+description = "Deterministic 3-statement financial engine (no LLM dependencies)"
+requires-python = ">=3.12"
+dependencies = []
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/fin_engine"]

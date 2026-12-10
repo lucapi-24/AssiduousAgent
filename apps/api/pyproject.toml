@@ -1,0 +1,31 @@
+[project]
+name = "assiduous-api"
+version = "0.1.0"
+description = "Backend API and worker for the Agentic 5-Year Financial Plan"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.32",
+  "pydantic>=2.10",
+  "pydantic-settings>=2.6",
+  "sqlalchemy[asyncio]>=2.0.36",
+  "psycopg[binary]>=3.2",
+  "alembic>=1.14",
+  "pyjwt>=2.10",
+  "pwdlib[argon2]>=0.2",
+  "arq>=0.26",
+  "structlog>=24.4",
+  "python-multipart>=0.0.18",
+  "fin-engine",
+  "agents",
+]
+
+[project.scripts]
+assiduous-api = "assiduous_api.main:run"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/assiduous_api"]

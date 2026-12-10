@@ -1,0 +1,101 @@
+# Assiduous · Agentic 5-Year Financial Plan
+
+A full-stack web application where a CFO uploads a company's documents and a pipeline of AI
+agents builds a 3-statement financial model, a 5-year forecast, scenarios and a short board
+report. A person reviews and can override the output of every stage before the next one runs.
+
+> **Status: skeleton.** Repository layout, data model, tooling, CI and Docker are in place.
+> Agent design is the next decision and is intentionally not implemented yet.
+
+## Architecture
+
+```
+            ┌──────────────┐   REST + SSE   ┌──────────────┐   enqueue   ┌──────────────┐
+ Browser ──►│  apps/web    │ ─────────────► │  apps/api    │ ──────────► │  worker      │
+            │  Next.js     │                │  FastAPI     │   (Redis)   │  arq         │
+            └──────────────┘                └──────┬───────┘             └──────┬───────┘
+                                                   │                            │
+                                                   ▼                            ▼
+                                            ┌──────────────┐         ┌──────────────────────┐
+                                            │  PostgreSQL  │◄────────│ packages/agents      │
+                                            └──────────────┘         │ packages/fin_engine  │
+                                                                     └──────────────────────┘
+```
+
+| Path | What it is |
+| --- | --- |
+| `apps/api` | FastAPI app, SQLAlchemy models, Alembic migrations, arq worker |
+| `apps/web` | Next.js (App Router, TypeScript, Tailwind) frontend |
+| `packages/fin_engine` | Pure-Python deterministic financial engine (statements, checks) |
+| `packages/agents` | Stage contracts; agent implementations will live here |
+| `docs/adr` | Architecture Decision Records |
+
+Key principles (see `docs/adr/`):
+
+1. **LLMs extract and explain; code calculates.** Every number in the model comes from
+   `fin_engine`, which is deterministic and unit-tested.
+2. **Fixed pipeline with human gates.** Ingestion → assumptions → historicals → forecast →
+   scenarios → report. Each stage produces a reviewable output and stops for approval.
+3. **Everything is traceable.** Each assumption cites a document, page and quote; each override
+   is stored with who, when and why; each agent step is logged as an event.
+4. **Long work runs in the background.** Agents run in the worker, never in the request cycle,
+   and stream progress to the UI.
+
+## Data model (initial)
+
+`organisations` → `users`, `companies` → `documents`, `plan_runs` → `stage_runs` →
+`agent_events`; `assumptions` → `assumption_sources` (citations) and `assumption_overrides`
+(audit trail). See `apps/api/src/assiduous_api/models/`.
+
+## Getting started
+
+Requirements: Python 3.12+, [uv](https://docs.astral.sh/uv/), Node 22+, pnpm 10, Docker.
+
+```bash
+cp .env.example .env
+
+# Everything in containers
+docker compose up --build        # web :3000, api :8000/docs
+
+# Or run the apps locally against containerised Postgres/Redis
+docker compose up -d db redis
+uv sync --all-packages
+(cd apps/api && uv run alembic upgrade head)
+uv run assiduous-api             # http://localhost:8000/docs
+uv run arq assiduous_api.worker.WorkerSettings
+pnpm install && pnpm web:dev     # http://localhost:3000
+```
+
+## Quality
+
+```bash
+uv run ruff check . && uv run ruff format --check .
+uv run mypy
+uv run pytest                    # unit tests
+uv run pytest -m integration     # needs Postgres
+pnpm web:lint && pnpm web:typecheck && pnpm web:test
+uv run pre-commit install        # run the checks on every commit
+```
+
+CI (`.github/workflows/ci.yml`) runs lint, strict type checks, tests with coverage, migration
+up/down/drift checks against a real Postgres, the frontend build, Docker image builds, secret
+scanning and a dependency audit. Dependabot keeps dependencies current.
+
+## Security
+
+- Argon2 password hashing, short-lived JWT access tokens; the app refuses to start in
+  staging/production with a weak `JWT_SECRET`.
+- Multi-tenant data model: every company belongs to an organisation, so all queries can be
+  scoped to the caller's organisation (enforced once the auth endpoints land).
+- Security headers on API and web, strict CORS, request IDs in structured logs.
+- Containers run as non-root; ports bind to localhost in Compose.
+- Uploads are modelled with opaque storage keys and SHA-256 deduplication.
+
+## AI-assisted development workflow
+
+To be documented as the project progresses (tools used, prompts, how outputs were verified).
+
+## Assumptions and validation
+
+To be documented with the agent design. Automatic checks already available in `fin_engine`:
+balance sheet balances, cash reconciles.
