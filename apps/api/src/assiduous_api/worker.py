@@ -7,11 +7,11 @@ from typing import Any, ClassVar
 from uuid import UUID
 
 import structlog
-from anthropic import AsyncAnthropic
 from arq.connections import RedisSettings
 
 from agents.ingestion import IngestionConfig
-from agents.llm import AnthropicLLM, StructuredLLM
+from agents.llm import StructuredLLM
+from agents.providers import build_llm as build_provider_llm
 from assiduous_api.core.config import Settings, get_settings
 from assiduous_api.core.logging import configure_logging
 from assiduous_api.db.session import get_sessionmaker
@@ -24,16 +24,19 @@ log = structlog.get_logger()
 class MissingApiKeyLLM:
     """Fails each LLM call with a clear message when no API key is configured."""
 
+    def __init__(self, variable: str) -> None:
+        self._variable = variable
+
     async def parse(self, **_: Any) -> Any:
-        msg = "ANTHROPIC_API_KEY is not configured for the worker"
+        msg = f"{self._variable} is not configured for the worker"
         raise RuntimeError(msg)
 
 
 def build_llm(settings: Settings) -> StructuredLLM:
-    if settings.anthropic_api_key is None:
-        return MissingApiKeyLLM()
-    client = AsyncAnthropic(api_key=settings.anthropic_api_key.get_secret_value())
-    return AnthropicLLM(client)
+    key = settings.llm_api_key
+    if key is None:
+        return MissingApiKeyLLM(f"{settings.llm_provider.upper()}_API_KEY")
+    return build_provider_llm(settings.llm_provider, key.get_secret_value())
 
 
 async def ingest_document(
@@ -45,8 +48,10 @@ async def ingest_document(
         sessionmaker=get_sessionmaker(),
         storage=LocalStorage(settings.storage_dir),
         llm=ctx["llm"],
-        config=IngestionConfig(
-            fast_model=settings.llm_fast_model, strong_model=settings.llm_strong_model
+        config=IngestionConfig.for_provider(
+            settings.llm_provider,
+            fast_model=settings.llm_fast_model,
+            strong_model=settings.llm_strong_model,
         ),
         force_relevant=force_relevant,
     )
@@ -63,7 +68,11 @@ async def startup(ctx: dict[str, Any]) -> None:
     configure_logging(settings.log_level, json=settings.is_deployed)
     ctx["settings"] = settings
     ctx["llm"] = build_llm(settings)
-    log.info("worker.startup", llm_configured=settings.anthropic_api_key is not None)
+    log.info(
+        "worker.startup",
+        llm_provider=settings.llm_provider,
+        llm_configured=settings.llm_api_key is not None,
+    )
 
 
 class WorkerSettings:

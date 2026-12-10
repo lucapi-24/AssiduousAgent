@@ -8,6 +8,7 @@ dependencies = [
     "fin-engine",
     "anthropic>=2.19",
     "docproc",
+    "google-genai>=2.8",
 ]
 
 [build-system]

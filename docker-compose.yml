@@ -8,6 +8,8 @@ x-api-env: &api-env
   JWT_SECRET: ${JWT_SECRET:-insecure-dev-secret-change-me}
   CORS_ORIGINS: '["http://localhost:3000"]'
   STORAGE_DIR: /data/storage
+  LLM_PROVIDER: ${LLM_PROVIDER:-gemini}
+  GEMINI_API_KEY: ${GEMINI_API_KEY:-}
   ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
 
 services:

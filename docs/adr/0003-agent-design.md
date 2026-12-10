@@ -82,12 +82,16 @@ with a JSON schema (`strict: true`) and validates its input again before running
 A failed check is fed back to the model once with the error; if it still fails, the stage stops
 and shows the failure for review.
 
-### 5. Models and cost
+### 5. Models, providers and cost
 
-- `claude-haiku-5-5` for classification and page triage (cheap, many calls).
-- `claude-opus-5-5` for extraction, assumptions and the report narrative.
-- Prompt caching on the document prefix, page slicing so only relevant pages are sent, and token
-  usage recorded per `StageRun`.
+- The provider is configuration (`LLM_PROVIDER`): **Gemini** by default (`gemini-3.8-flash`,
+  free tier of Google AI Studio) or **Claude** (`claude-haiku-5-5` for classification and triage,
+  `claude-opus-5-5` for extraction). Both read page images and return schema-constrained JSON.
+- Local models (Ollama) and other free APIs were considered and rejected for now: local vision
+  models need a ~8-24 GB GPU; Groq lists no vision model and caps tokens per minute at a level
+  below one triage call; OpenRouter free models allow 50 requests a day without credits.
+- Only relevant pages are sent, free-tier 429s are retried with backoff, and token usage is
+  recorded per document.
 
 ### 6. Security
 

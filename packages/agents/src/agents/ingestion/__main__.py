@@ -1,8 +1,10 @@
-"""Run ingestion on a local PDF with the real Claude API and print the result as JSON.
+"""Run ingestion on a local PDF with a real model and print the result as JSON.
 
     uv run python -m agents.ingestion path/to/file.pdf --out result.json
+    uv run python -m agents.ingestion file.pdf --provider anthropic
 
-Credentials: ``ant auth login`` or ``ANTHROPIC_API_KEY``. Useful to tune prompts against the
+Credentials: ``GEMINI_API_KEY`` (free key from Google AI Studio) for Gemini, or
+``ANTHROPIC_API_KEY`` / ``ant auth login`` for Claude. Useful to tune prompts against the
 sample documents without the web app.
 """
 
@@ -14,15 +16,19 @@ from pathlib import Path
 from typing import Any
 
 from agents.ingestion import IngestionConfig, ingest_document
-from agents.llm import AnthropicLLM
+from agents.providers import Provider, build_llm
 
 
-async def _run(pdf: bytes, *, force: bool) -> dict[str, Any]:
+async def _run(pdf: bytes, provider: Provider, *, force: bool) -> dict[str, Any]:
     async def show(kind: str, payload: dict[str, Any]) -> None:
         print(f"[{kind}] {json.dumps(payload, default=str)[:300]}")
 
     result = await ingest_document(
-        pdf, AnthropicLLM(), IngestionConfig(), show, force_relevant=force
+        pdf,
+        build_llm(provider, None),  # each SDK reads its own key from the environment
+        IngestionConfig.for_provider(provider),
+        show,
+        force_relevant=force,
     )
     return {
         "classification": result.classification.model_dump(mode="json"),
@@ -43,8 +49,9 @@ def main() -> None:
     parser.add_argument(
         "--force", action="store_true", help="Extract even if classified irrelevant"
     )
+    parser.add_argument("--provider", choices=["gemini", "anthropic"], default="gemini")
     args = parser.parse_args()
-    report = asyncio.run(_run(args.pdf.read_bytes(), force=args.force))
+    report = asyncio.run(_run(args.pdf.read_bytes(), args.provider, force=args.force))
     if args.out:
         args.out.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
         print(f"Wrote {args.out}")

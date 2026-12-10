@@ -54,20 +54,36 @@ See `apps/api/src/assiduous_api/models/`.
 1. **Upload** (`POST /api/v1/companies/{id}/documents`): PDF type, size and page limits,
    SHA-256 dedup, stored under an opaque key, job queued.
 2. **Pages** (code): text and tables per page; pages without a text layer are OCR'd.
-3. **Classify** (`claude-haiku-5-5`): document type, company, period, currency, scale and
+3. **Classify** (fast model): document type, company, period, currency, scale and
    relevance. Irrelevant documents are discarded but can be restored.
-4. **Triage** (`claude-haiku-5-5`): which pages hold statements, KPIs, guidance, risks.
-5. **Extract** (`claude-opus-5-5`): line items, KPIs and narrative facts with page and quote.
+4. **Triage** (fast model): which pages hold statements, KPIs, guidance, risks.
+5. **Extract** (strong model): line items, KPIs and narrative facts with page and quote.
    Scanned pages are sent as images as well as OCR text.
 6. **Verify** (code): each number must appear on its cited page, statements must tie, and
    figures are reconciled across documents (`GET /api/v1/companies/{id}/facts`).
 
 Progress is logged as events (`GET /api/v1/documents/{id}/events?after=<id>`).
 
-Try it on a PDF without the web app (needs `ant auth login` or `ANTHROPIC_API_KEY`):
+### LLM providers
+
+The provider is configuration, not code (`LLM_PROVIDER`). Agents depend only on the
+`StructuredLLM` interface.
+
+| Provider | Models (fast / strong) | Key |
+| --- | --- | --- |
+| `gemini` (default) | `gemini-3.8-flash` / `gemini-3.8-flash` | `GEMINI_API_KEY`, free from Google AI Studio |
+| `anthropic` | `claude-haiku-5-5` / `claude-opus-5-5` | `ANTHROPIC_API_KEY` |
+
+Override models with `LLM_FAST_MODEL` / `LLM_STRONG_MODEL`. Free-tier quotas are per project and
+return 429 when exceeded; the Gemini client backs off and retries, and extraction runs at most
+two calls in parallel. On the free tier Google may use prompts to improve its products, which is
+acceptable for public filings but not for confidential documents.
+
+Try it on a PDF without the web app:
 
 ```bash
-uv run python -m agents.ingestion samples/senus/annual-report-fy2026.pdf --out senus.json
+export GEMINI_API_KEY=...        # PowerShell: $env:GEMINI_API_KEY="..."
+uv run python -m agents.ingestion samples/senus/Senus-PLC-Annual-Report-and-CFS-FY2026.pdf --out senus.json
 ```
 
 ## Getting started

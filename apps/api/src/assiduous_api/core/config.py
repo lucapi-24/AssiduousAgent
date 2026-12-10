@@ -32,9 +32,17 @@ class Settings(BaseSettings):
     max_upload_mb: int = Field(default=25, ge=1, le=200)
     max_upload_pages: int = Field(default=500, ge=1, le=2000)
 
+    # LLM provider: "gemini" (free tier of Google AI Studio) or "anthropic".
+    llm_provider: Literal["gemini", "anthropic"] = "gemini"
+    gemini_api_key: SecretStr | None = None
     anthropic_api_key: SecretStr | None = None
-    llm_fast_model: str = "claude-haiku-5-5"
-    llm_strong_model: str = "claude-opus-5-5"
+    # Optional overrides of the provider's default models.
+    llm_fast_model: str | None = None
+    llm_strong_model: str | None = None
+
+    @property
+    def llm_api_key(self) -> SecretStr | None:
+        return self.gemini_api_key if self.llm_provider == "gemini" else self.anthropic_api_key
 
     @property
     def is_deployed(self) -> bool:

@@ -106,7 +106,7 @@ async def test_scanned_statement_is_extracted_and_verified(scanned_pnl: bytes) -
     # The scanned page is sent to the extraction model as an image as well as OCR text.
     extract_call = llm.calls[-1]
     assert any(isinstance(part, ImagePart) for part in extract_call.content)
-    assert extract_call.model == "claude-opus-5-5"
+    assert extract_call.model == IngestionConfig().strong_model
 
     # The arithmetic is what validates figures on a scan: 998,002 - 178,355 = 819,647.
     (gross_profit_check,) = [c for c in result.checks if c.name == "gross_profit_ties"]
