@@ -11,6 +11,7 @@ members = ["apps/api", "packages/*"]
 [tool.uv.sources]
 fin-engine = { workspace = true }
 agents = { workspace = true }
+docproc = { workspace = true }
 assiduous-api = { workspace = true }
 
 [dependency-groups]
@@ -35,7 +36,7 @@ select = ["E", "W", "F", "I", "B", "UP", "S", "C4", "SIM", "RUF", "N", "PL", "PT
 ignore = ["PLR0913"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["assiduous_api", "fin_engine", "agents"]
+known-first-party = ["assiduous_api", "fin_engine", "agents", "docproc"]
 
 [tool.ruff.lint.per-file-ignores]
 "**/tests/**" = ["S101", "PLR2004"]
@@ -46,21 +47,21 @@ python_version = "3.12"
 strict = true
 warn_unreachable = true
 plugins = ["pydantic.mypy"]
-files = ["apps/api/src", "packages/fin_engine/src", "packages/agents/src"]
-mypy_path = ["apps/api/src", "packages/fin_engine/src", "packages/agents/src"]
+files = ["apps/api/src", "packages/fin_engine/src", "packages/agents/src", "packages/docproc/src"]
+mypy_path = ["apps/api/src", "packages/fin_engine/src", "packages/agents/src", "packages/docproc/src"]
 explicit_package_bases = true
 
 [[tool.mypy.overrides]]
-module = ["arq.*"]
+module = ["arq.*", "pytesseract.*", "pdfplumber.*", "pypdfium2.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 addopts = "-ra --strict-markers --import-mode=importlib -m 'not integration'"
 markers = ["integration: needs a real Postgres (DATABASE_URL)"]
-testpaths = ["apps/api/tests", "packages/fin_engine/tests", "packages/agents/tests"]
+testpaths = ["apps/api/tests", "packages/fin_engine/tests", "packages/agents/tests", "packages/docproc/tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 
 [tool.coverage.run]
 branch = true
-source = ["assiduous_api", "fin_engine", "agents"]
+source = ["assiduous_api", "fin_engine", "agents", "docproc"]

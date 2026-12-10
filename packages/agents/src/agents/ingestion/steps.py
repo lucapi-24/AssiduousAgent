@@ -1,0 +1,108 @@
+"""The three LLM steps of ingestion: classify, triage, extract."""
+
+import asyncio
+from collections.abc import Sequence
+
+from agents.ingestion import prompts
+from agents.ingestion.config import IngestionConfig
+from agents.ingestion.schemas import (
+    NARRATIVE_CATEGORIES,
+    NUMERIC_CATEGORIES,
+    DocumentClassification,
+    ExtractedFact,
+    ExtractionResult,
+    PageLabel,
+    PageTriage,
+)
+from agents.llm import ContentPart, ImagePart, LLMResult, LLMUsage, StructuredLLM, TextPart
+from docproc import PageContent, render_page_png
+
+
+def _page_block(page: PageContent, *, limit: int | None = None) -> str:
+    source = "OCR of a scanned page" if page.ocr_used else "text layer"
+    body = page.text if limit is None else page.text[:limit]
+    return f"=== PAGE {page.page_number} ({source}) ===\n{body}"
+
+
+async def classify(
+    llm: StructuredLLM, pages: Sequence[PageContent], config: IngestionConfig
+) -> LLMResult[DocumentClassification]:
+    first = pages[: config.classify_pages]
+    text = "\n\n".join(_page_block(p, limit=4000) for p in first)
+    return await llm.parse(
+        model=config.fast_model,
+        system=prompts.CLASSIFY,
+        content=[TextPart(f"Total pages: {len(pages)}\n\n{text}")],
+        output_type=DocumentClassification,
+        max_tokens=2000,
+        effort="low",
+    )
+
+
+async def triage(
+    llm: StructuredLLM, pages: Sequence[PageContent], config: IngestionConfig
+) -> LLMResult[PageTriage]:
+    snippets = "\n\n".join(_page_block(p, limit=config.snippet_chars) for p in pages)
+    result = await llm.parse(
+        model=config.fast_model,
+        system=prompts.TRIAGE,
+        content=[TextPart(snippets)],
+        output_type=PageTriage,
+        max_tokens=8000,
+        effort="low",
+    )
+    # Keep only labels for pages that exist, once each.
+    valid = {p.page_number for p in pages}
+    seen: dict[int, PageLabel] = {}
+    for label in result.output.pages:
+        if label.page_number in valid:
+            seen.setdefault(label.page_number, label)
+    return LLMResult(
+        PageTriage(pages=sorted(seen.values(), key=lambda x: x.page_number)), result.usage
+    )
+
+
+def pages_to_extract(triage_result: PageTriage) -> list[int]:
+    wanted = NUMERIC_CATEGORIES | NARRATIVE_CATEGORIES
+    return [
+        label.page_number
+        for label in triage_result.pages
+        if not label.parent_company_only and wanted.intersection(label.categories)
+    ]
+
+
+async def extract(
+    llm: StructuredLLM,
+    pdf: bytes,
+    pages: Sequence[PageContent],
+    page_numbers: Sequence[int],
+    config: IngestionConfig,
+) -> tuple[list[ExtractedFact], list[LLMUsage]]:
+    by_number = {p.page_number: p for p in pages}
+    batches = [
+        list(page_numbers[i : i + config.pages_per_batch])
+        for i in range(0, len(page_numbers), config.pages_per_batch)
+    ]
+    semaphore = asyncio.Semaphore(config.max_concurrency)
+
+    async def run(batch: list[int]) -> LLMResult[ExtractionResult]:
+        content: list[ContentPart] = []
+        for number in batch:
+            page = by_number[number]
+            content.append(TextPart(_page_block(page)))
+            if page.ocr_used:
+                # OCR misreads digits; the model reads the image, we verify against both.
+                content.append(ImagePart(render_page_png(pdf, number, dpi=config.page_image_dpi)))
+        async with semaphore:
+            return await llm.parse(
+                model=config.strong_model,
+                system=prompts.EXTRACT,
+                content=content,
+                output_type=ExtractionResult,
+                max_tokens=16000,
+                effort=config.extract_effort,
+            )
+
+    results = await asyncio.gather(*(run(b) for b in batches))
+    facts = [fact for r in results for fact in r.output.facts]
+    return facts, [r.usage for r in results]

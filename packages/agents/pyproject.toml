@@ -1,9 +1,14 @@
 [project]
 name = "agents"
 version = "0.1.0"
-description = "Agent contracts and (later) implementations for each pipeline stage"
+description = "Pipeline stage contracts and agents (ingestion implemented)"
 requires-python = ">=3.12"
-dependencies = ["pydantic>=2.10", "fin-engine"]
+dependencies = [
+    "pydantic>=2.10",
+    "fin-engine",
+    "anthropic>=2.19",
+    "docproc",
+]
 
 [build-system]
 requires = ["hatchling"]

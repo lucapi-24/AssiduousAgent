@@ -6,6 +6,7 @@ from uuid import UUID
 
 from sqlalchemy import (
     BigInteger,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Identity,
@@ -64,13 +65,25 @@ class StageRun(UUIDPrimaryKey, Timestamps, Base):
 
 
 class AgentEvent(Base):
-    """Append-only log of what an agent did; streamed live to the UI and kept for audit."""
+    """Append-only log of what an agent did; streamed live to the UI and kept for audit.
+
+    An event belongs to a pipeline stage run or, for document ingestion, to a document.
+    """
 
     __tablename__ = "agent_events"
-    __table_args__ = (Index("ix_agent_events_stage_run_id_id", "stage_run_id", "id"),)
+    __table_args__ = (
+        Index("ix_agent_events_stage_run_id_id", "stage_run_id", "id"),
+        Index("ix_agent_events_document_id_id", "document_id", "id"),
+        CheckConstraint(
+            "(stage_run_id IS NOT NULL) <> (document_id IS NOT NULL)", name="one_owner"
+        ),
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
-    stage_run_id: Mapped[UUID] = mapped_column(ForeignKey("stage_runs.id", ondelete="CASCADE"))
+    stage_run_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("stage_runs.id", ondelete="CASCADE")
+    )
+    document_id: Mapped[UUID | None] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"))
     type: Mapped[str] = mapped_column(String(50))  # e.g. "tool_call", "message", "check"
     payload: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     created_at: Mapped[datetime] = mapped_column(

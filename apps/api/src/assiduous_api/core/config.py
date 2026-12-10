@@ -30,8 +30,11 @@ class Settings(BaseSettings):
 
     storage_dir: Path = Path("./storage")
     max_upload_mb: int = Field(default=25, ge=1, le=200)
+    max_upload_pages: int = Field(default=500, ge=1, le=2000)
 
     anthropic_api_key: SecretStr | None = None
+    llm_fast_model: str = "claude-haiku-5-5"
+    llm_strong_model: str = "claude-opus-5-5"
 
     @property
     def is_deployed(self) -> bool:

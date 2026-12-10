@@ -4,8 +4,8 @@ A full-stack web application where a CFO uploads a company's documents and a pip
 agents builds a 3-statement financial model, a 5-year forecast, scenarios and a short board
 report. A person reviews and can override the output of every stage before the next one runs.
 
-> **Status: skeleton.** Repository layout, data model, tooling, CI and Docker are in place.
-> Agent design is the next decision and is intentionally not implemented yet.
+> **Status:** document ingestion is implemented (upload, OCR, classification, extraction with
+> citations, verification). Later stages follow `docs/adr/0003-agent-design.md`.
 
 ## Architecture
 
@@ -27,7 +27,8 @@ report. A person reviews and can override the output of every stage before the n
 | `apps/api` | FastAPI app, SQLAlchemy models, Alembic migrations, arq worker |
 | `apps/web` | Next.js (App Router, TypeScript, Tailwind) frontend |
 | `packages/fin_engine` | Pure-Python deterministic financial engine (statements, checks) |
-| `packages/agents` | Stage contracts; agent implementations will live here |
+| `packages/docproc` | Deterministic PDF processing: validation, text/tables, OCR, amount matching |
+| `packages/agents` | Stage contracts, LLM boundary and the ingestion stage |
 | `docs/adr` | Architecture Decision Records |
 
 Key principles (see `docs/adr/`):
@@ -41,15 +42,39 @@ Key principles (see `docs/adr/`):
 4. **Long work runs in the background.** Agents run in the worker, never in the request cycle,
    and stream progress to the UI.
 
-## Data model (initial)
+## Data model
 
-`organisations` → `users`, `companies` → `documents`, `plan_runs` → `stage_runs` →
-`agent_events`; `assumptions` → `assumption_sources` (citations) and `assumption_overrides`
-(audit trail). See `apps/api/src/assiduous_api/models/`.
+`organisations` → `users`, `companies` → `documents` → `document_pages`, `extracted_facts`;
+`plan_runs` → `stage_runs`; `agent_events` (per stage run or per document); `assumptions` →
+`assumption_sources` (citations) and `assumption_overrides` (audit trail).
+See `apps/api/src/assiduous_api/models/`.
+
+## Document ingestion
+
+1. **Upload** (`POST /api/v1/companies/{id}/documents`): PDF type, size and page limits,
+   SHA-256 dedup, stored under an opaque key, job queued.
+2. **Pages** (code): text and tables per page; pages without a text layer are OCR'd.
+3. **Classify** (`claude-haiku-5-5`): document type, company, period, currency, scale and
+   relevance. Irrelevant documents are discarded but can be restored.
+4. **Triage** (`claude-haiku-5-5`): which pages hold statements, KPIs, guidance, risks.
+5. **Extract** (`claude-opus-5-5`): line items, KPIs and narrative facts with page and quote.
+   Scanned pages are sent as images as well as OCR text.
+6. **Verify** (code): each number must appear on its cited page, statements must tie, and
+   figures are reconciled across documents (`GET /api/v1/companies/{id}/facts`).
+
+Progress is logged as events (`GET /api/v1/documents/{id}/events?after=<id>`).
+
+Try it on a PDF without the web app (needs `ant auth login` or `ANTHROPIC_API_KEY`):
+
+```bash
+uv run python -m agents.ingestion samples/senus/annual-report-fy2026.pdf --out senus.json
+```
 
 ## Getting started
 
-Requirements: Python 3.12+, [uv](https://docs.astral.sh/uv/), Node 22+, pnpm 10, Docker.
+Requirements: Python 3.12+, [uv](https://docs.astral.sh/uv/), Node 22+, pnpm 10, Docker,
+and [Tesseract](https://github.com/tesseract-ocr/tesseract) for OCR when running outside Docker
+(Windows: `winget install UB-Mannheim.TesseractOCR`).
 
 ```bash
 cp .env.example .env
@@ -61,6 +86,7 @@ docker compose up --build        # web :3000, api :8000/docs
 docker compose up -d db redis
 uv sync --all-packages
 (cd apps/api && uv run alembic upgrade head)
+uv run assiduous-admin create-user --org "Demo" --email you@example.com --name "You"
 uv run assiduous-api             # http://localhost:8000/docs
 uv run arq assiduous_api.worker.WorkerSettings
 pnpm install && pnpm web:dev     # http://localhost:3000

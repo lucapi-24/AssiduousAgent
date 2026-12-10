@@ -11,6 +11,7 @@ COPY pyproject.toml uv.lock ./
 COPY apps/api/pyproject.toml apps/api/pyproject.toml
 COPY packages/fin_engine/pyproject.toml packages/fin_engine/pyproject.toml
 COPY packages/agents/pyproject.toml packages/agents/pyproject.toml
+COPY packages/docproc/pyproject.toml packages/docproc/pyproject.toml
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --package assiduous-api --no-install-workspace
 
@@ -20,6 +21,10 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --package assiduous-api --no-editable
 
 FROM python:3.13-slim AS runtime
+# Tesseract OCRs scanned PDF pages during ingestion.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng \
+    && rm -rf /var/lib/apt/lists/*
 RUN groupadd --system app && useradd --system --gid app --home /app app
 WORKDIR /app
 COPY --from=builder --chown=app:app /app/.venv /app/.venv

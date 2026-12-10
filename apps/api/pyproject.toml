@@ -22,6 +22,7 @@ dependencies = [
 
 [project.scripts]
 assiduous-api = "assiduous_api.main:run"
+assiduous-admin = "assiduous_api.cli:main"
 
 [build-system]
 requires = ["hatchling"]

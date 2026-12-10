@@ -11,6 +11,8 @@ EXPECTED_TABLES = {
     "assumptions",
     "assumption_sources",
     "assumption_overrides",
+    "document_pages",
+    "extracted_facts",
 }
 
 

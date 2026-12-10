@@ -33,3 +33,9 @@ Thumbs.db
 .idea/
 .vscode/*
 !.vscode/extensions.json
+
+# Sample company documents (large, kept out of git; small fixtures live in packages/*/tests)
+samples/
+blkdocuments/
+senusdocuments/
+*.tgz

@@ -17,6 +17,7 @@ class DocumentStatus(StrEnum):
     UPLOADED = "uploaded"
     PROCESSING = "processing"
     PROCESSED = "processed"
+    DISCARDED = "discarded"  # classified as not relevant; can be restored by a person
     FAILED = "failed"
 
 
