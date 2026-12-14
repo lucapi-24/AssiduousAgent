@@ -25,6 +25,7 @@ export function CompanyView() {
   const fileInput = useRef<HTMLInputElement>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [openDocument, setOpenDocument] = useState<string | null>(null);
 
   const { data, error, refresh } = usePoll<CompanyData>(
@@ -39,10 +40,12 @@ export function CompanyView() {
     { active: (d) => d.documents.some((doc) => BUSY.has(doc.status)) },
   );
 
+  // The button opens the file picker; choosing files uploads them straight away.
   const upload = async () => {
     const files = Array.from(fileInput.current?.files ?? []);
     if (files.length === 0) return;
     setBusy(true);
+    setUploading(true);
     setActionError(null);
     try {
       for (const file of files) {
@@ -58,6 +61,7 @@ export function CompanyView() {
       setActionError(e instanceof Error ? e.message : "Upload failed");
     } finally {
       setBusy(false);
+      setUploading(false);
       await refresh();
     }
   };
@@ -91,19 +95,20 @@ export function CompanyView() {
       <Card
         title="Documents"
         actions={
-          <div className="flex items-center gap-2">
+          <>
             <input
               ref={fileInput}
               type="file"
               accept="application/pdf"
               multiple
               aria-label="PDF files"
-              className="text-sm"
+              className="hidden"
+              onChange={() => void upload()}
             />
-            <Button onClick={upload} disabled={busy}>
-              Upload
+            <Button onClick={() => fileInput.current?.click()} disabled={busy}>
+              {uploading ? "Uploading…" : "Upload PDFs"}
             </Button>
-          </div>
+          </>
         }
       >
         {data.documents.length === 0 && (
