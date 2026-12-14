@@ -1,6 +1,6 @@
 # 3. Agent design
 
-- Status: accepted (ingestion implemented; later stages follow this design)
+- Status: accepted (ingestion, historicals and assumptions implemented; later stages follow this design)
 - Date: 2026-12-10
 
 ## Context
@@ -31,7 +31,7 @@ periods instead of inventing them.
 ### 1. Orchestration: a deterministic state machine, not a planner agent
 
 The pipeline order is fixed by the brief, so code owns it. A `PlanRun` moves through
-`ingestion → assumptions → historicals → forecast → scenarios → report`. Each stage runs in the
+`ingestion → historicals → assumptions → forecast → scenarios → report`. Each stage runs in the
 worker as a `StageRun`, writes `AgentEvent`s as it goes (streamed to the UI over SSE), runs its
 checks and stops in `awaiting_review`. Only a human approval moves the run on. An override
 re-opens the stage and marks every later stage stale.
@@ -107,6 +107,12 @@ and shows the failure for review.
 A small golden set per company (e.g. revenue, EBITDA, cash, net assets per year with their pages)
 checked in CI with recorded model responses, and run live on demand to compare prompts/models.
 
+### 8. Historicals before assumptions
+
+The brief lists drivers before historicals, but drivers are ratios of the historical statements
+(growth, margins, working-capital days), so the historicals stage runs first. An override of a
+historical line then marks the drivers stale, as an override of any stage does for later ones.
+
 ## Consequences
 
 The design is predictable, auditable and cheap to test, at the cost of less autonomy than a
@@ -124,3 +130,16 @@ planner agent. Adding a stage means adding a state and its checks, not re-prompt
   `POST /documents/{id}/reprocess {"force_relevant": true}`.
 - Measured locally: the 93-page BLK document takes ~3 minutes of OCR (36 scanned pages);
   text-layer documents take seconds.
+
+## Implementation notes (historicals and assumptions)
+
+- Historicals use no LLM. `fin_engine.historicals` maps facts to model lines and solves the
+  accounting identities in a fixed order: a missing part is derived, a missing subtotal is
+  computed, a reported total that its extracted parts do not reach gets a visible plug line
+  with a warning, and identities without a plug (balance sheet, cash) are checks. Duplicate
+  figures under one key are resolved by the identity they must satisfy.
+- Assumptions use **one structured call** instead of the tool loop of section 3: a company's
+  narrative evidence is tens of facts and fits in one prompt, so `search_facts` and `read_page`
+  would only add latency on a rate-limited free tier. The model sees the baseline drivers, KPIs
+  and evidence under short ids (`F12`; models copy those reliably, UUIDs not), and code
+  validates every cited id. The tool loop remains the option if the evidence outgrows a prompt.

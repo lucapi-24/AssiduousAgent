@@ -1,0 +1,131 @@
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+from agents.assumptions import AssumptionsConfig, apply_overrides, citation_check, run_stage
+from agents.assumptions.schemas import DriverProposal, DriverReview, RiskNote
+from agents.assumptions.stage import evidence, stage_output
+from agents.facts import FactRecord, load_report
+from agents.historicals import HistoricalsResult, build_stage
+from agents.testing import FakeLLM
+from fin_engine import DriverKey, Method, Override
+
+REPORT = Path(__file__).parent / "fixtures" / "senus_annual_report_fy2026.json"
+CONFIG = AssumptionsConfig(model="test-model")
+
+
+@pytest.fixture(scope="module")
+def records() -> list[FactRecord]:
+    return load_report(REPORT)
+
+
+@pytest.fixture(scope="module")
+def historicals(records: list[FactRecord]) -> HistoricalsResult:
+    return build_stage(records)
+
+
+def _ids(records: list[FactRecord]) -> list[str]:
+    return list(evidence(records, CONFIG.max_evidence))
+
+
+async def test_without_a_model_drivers_come_from_historicals(
+    records: list[FactRecord], historicals: HistoricalsResult
+) -> None:
+    result = await run_stage(None, historicals, records, CONFIG)
+    assert {d.method for d in result.drivers} == {Method.HISTORICAL}
+    assert citation_check(result.drivers, records).passed
+
+
+async def test_valid_proposals_are_applied_with_citations(
+    records: list[FactRecord], historicals: HistoricalsResult
+) -> None:
+    fid = _ids(records)[0]
+    review = DriverReview(
+        proposals=[
+            DriverProposal(
+                driver=DriverKey.INVESTMENT_TO_REVENUE,
+                value="5",
+                rationale="FY2026 includes the Loamin acquisition, a one-off",
+                fact_ids=[fid],
+            ),
+            DriverProposal(
+                driver=DriverKey.CUSTOMER_COUNT, value="138", rationale="x", fact_ids=[fid]
+            ),
+        ],
+        risks=[RiskNote(text="Funding needed", fact_ids=[fid])],
+    )
+    llm = FakeLLM().queue(review)
+    result = await run_stage(llm, historicals, records, CONFIG)
+    drivers = {d.key: d for d in result.drivers}
+    capex = drivers[DriverKey.INVESTMENT_TO_REVENUE]
+    assert capex.value == Decimal("0.05")  # percent converted to a ratio
+    assert capex.method is Method.DOCUMENT
+    assert capex.baseline is not None
+    assert capex.baseline > 2
+    assert capex.sources == (str(evidence(records, CONFIG.max_evidence)[fid].id),)
+    assert drivers[DriverKey.CUSTOMER_COUNT].baseline is None  # new driver
+    assert result.risks
+    assert not result.rejected
+    assert len(llm.calls) == 1
+    out = stage_output(result, records)
+    assert out.payload["checks"][0]["passed"]
+
+
+async def test_invalid_proposals_are_sent_back_once_then_dropped(
+    records: list[FactRecord], historicals: HistoricalsResult
+) -> None:
+    bad = DriverReview(
+        proposals=[
+            DriverProposal(
+                driver=DriverKey.REVENUE_GROWTH, value="50", rationale="target", fact_ids=["F999"]
+            ),
+            DriverProposal(
+                driver=DriverKey.GROSS_MARGIN, value="high", rationale="?", fact_ids=["F1"]
+            ),
+        ],
+        risks=[],
+    )
+    llm = FakeLLM().queue(bad, bad)
+    result = await run_stage(llm, historicals, records, CONFIG)
+    assert len(llm.calls) == 2
+    second_prompt = llm.calls[1].content[0]
+    assert "F999" in getattr(second_prompt, "text", "")
+    assert len(result.rejected) == 2
+    assert {d.method for d in result.drivers} == {Method.HISTORICAL}
+
+
+async def test_out_of_range_value_is_rejected(
+    records: list[FactRecord], historicals: HistoricalsResult
+) -> None:
+    fid = _ids(records)[0]
+    review = DriverReview(
+        proposals=[
+            DriverProposal(
+                driver=DriverKey.GROSS_MARGIN, value="250", rationale="typo", fact_ids=[fid]
+            )
+        ],
+        risks=[],
+    )
+    result = await run_stage(FakeLLM().queue(review, review), historicals, records, CONFIG)
+    assert any("outside" in e for e in result.rejected)
+
+
+async def test_overrides(records: list[FactRecord], historicals: HistoricalsResult) -> None:
+    result = await run_stage(None, historicals, records, CONFIG)
+    updated = apply_overrides(
+        result.drivers, {DriverKey.REVENUE_GROWTH: Override(Decimal("0.5"), "2030 plan", "cfo")}
+    )
+    growth = next(d for d in updated if d.key is DriverKey.REVENUE_GROWTH)
+    assert growth.method is Method.OVERRIDE
+    assert growth.override is not None
+    with pytest.raises(ValueError, match="No driver"):
+        apply_overrides(
+            result.drivers, {DriverKey.HEADCOUNT: Override(Decimal(10), "count", "cfo")}
+        )
+
+
+def test_evidence_only_has_citable_narrative_and_kpis(records: list[FactRecord]) -> None:
+    facts = evidence(records, 2)
+    assert list(facts) == ["F1", "F2"]
+    assert all(r.fact.kind.value in {"narrative", "kpi"} for r in facts.values())

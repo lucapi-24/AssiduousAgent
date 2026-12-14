@@ -14,8 +14,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 class StageName(StrEnum):
     INGESTION = "ingestion"
-    ASSUMPTIONS = "assumptions"
+    # Historicals come before assumptions (the brief lists them the other way round): drivers
+    # are computed from the integrated statements, and an override of a historical line must
+    # mark the drivers stale. See ADR 0003.
     HISTORICALS = "historicals"
+    ASSUMPTIONS = "assumptions"
     FORECAST = "forecast"
     SCENARIOS = "scenarios"
     REPORT = "report"

@@ -6,11 +6,12 @@ from pydantic import ValidationError
 from agents import PIPELINE, Citation, StageName
 
 
-def test_pipeline_order_matches_brief() -> None:
+def test_pipeline_order() -> None:
+    # The brief lists drivers before historicals; drivers are computed from historicals.
     assert [s.value for s in PIPELINE] == [
         "ingestion",
-        "assumptions",
         "historicals",
+        "assumptions",
         "forecast",
         "scenarios",
         "report",

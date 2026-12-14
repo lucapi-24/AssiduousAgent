@@ -4,8 +4,9 @@ A full-stack web application where a CFO uploads a company's documents and a pip
 agents builds a 3-statement financial model, a 5-year forecast, scenarios and a short board
 report. A person reviews and can override the output of every stage before the next one runs.
 
-> **Status:** document ingestion is implemented (upload, OCR, classification, extraction with
-> citations, verification). Later stages follow `docs/adr/0003-agent-design.md`.
+> **Status:** document ingestion, 3-year historicals and drivers are implemented in the
+> packages (historicals and drivers run from the CLI; API and UI wiring is next). Later stages
+> follow `docs/adr/0003-agent-design.md`.
 
 ## Architecture
 
@@ -35,7 +36,7 @@ Key principles (see `docs/adr/`):
 
 1. **LLMs extract and explain; code calculates.** Every number in the model comes from
    `fin_engine`, which is deterministic and unit-tested.
-2. **Fixed pipeline with human gates.** Ingestion → assumptions → historicals → forecast →
+2. **Fixed pipeline with human gates.** Ingestion → historicals → assumptions → forecast →
    scenarios → report. Each stage produces a reviewable output and stops for approval.
 3. **Everything is traceable.** Each assumption cites a document, page and quote; each override
    is stored with who, when and why; each agent step is logged as an event.
@@ -92,6 +93,49 @@ The CLI logs every step and model call with its duration and tokens. OCR and mod
 cached under `.cache/` by content hash, so a re-run only redoes what changed (`--no-cache` to
 skip it; `--concurrency` and `--effort` to tune extraction).
 
+## Historicals (stage 2)
+
+No LLM. `fin_engine.historicals` builds a P&L, balance sheet and cash flow for the last three
+fiscal years from the verified facts of every document:
+
+- Each figure is mapped to a model line by statement and key; audited, more recent documents
+  win, and disagreeing sources are listed.
+- Accounting identities are solved in order (gross profit, operating profit, PBT, net income;
+  investing, financing, net change in cash, cash reconciliation, cash on the balance sheet;
+  assets, equity, the balance sheet, liabilities). A missing part is *derived* (e.g. cost of
+  sales from revenue and gross profit), a missing subtotal is *computed*, and a reported total
+  whose extracted parts fall short gets a visible *plug* line ("other liabilities") flagged for
+  review. When a document prints two figures under one key (operating profit before and after
+  exceptional items), the one that makes the identity tie is chosen.
+- Identities that must hold without a plug are checks: the balance sheet balances, cash
+  reconciles, balance sheet cash equals closing cash, opening cash equals last year's cash.
+- Years without statements are reported, not invented: Senus has no FY2024 accounts in the
+  documents, so FY2024 only carries the cash balance implied by FY2025's opening cash.
+- KPIs (`fin_engine.kpis`): growth, margins, EBITDA, opex ratio, free cash flow, burn, runway,
+  net cash, debtor and creditor days, revenue per customer, cost per head.
+- Any line of any year can be overridden with a reason; the statements are rebuilt and
+  re-checked.
+
+## Drivers and assumptions (stage 3)
+
+1. Baseline drivers are computed from the historicals (`fin_engine.drivers`): revenue growth,
+   gross margin, opex growth, investment / revenue, D&A rate, debtor and creditor days, tax rate,
+   finance costs, and customers and headcount when reported. Each cites the facts behind the
+   lines it uses, and big year-on-year swings are flagged.
+2. One model call reviews them against the narrative evidence (guidance, targets, one-offs,
+   KPIs) and proposes changes and risks, citing evidence ids.
+3. Code validates each proposal (known driver, number within bounds, cited facts exist and their
+   quotes were found on the page); invalid ones are sent back once and then dropped and listed.
+4. A person overrides any driver with a reason; the baseline value is kept for comparison.
+
+```bash
+uv run python -m agents.assumptions senus.json --no-llm       # historicals + baseline drivers
+uv run python -m agents.assumptions senus.json --out plan.json # + model review (GEMINI_API_KEY)
+```
+
+Validated on the Senus FY2026 annual report extraction (golden test): FY2025 and FY2026 tie
+and balance (23/23 checks) with four small plugs shown for review (e.g. €99 of provisions).
+
 ## Getting started
 
 Requirements: Python 3.12+, [uv](https://docs.astral.sh/uv/), Node 22+, pnpm 10, Docker,
@@ -145,5 +189,8 @@ To be documented as the project progresses (tools used, prompts, how outputs wer
 
 ## Assumptions and validation
 
-To be documented with the agent design. Automatic checks already available in `fin_engine`:
-balance sheet balances, cash reconciles.
+Automatic checks: every extracted number is found on its cited page; statement subtotals tie;
+the balance sheet balances; cash reconciles within the year and across years; balance sheet cash
+equals cash flow closing cash; every driver cites at least one verified fact (or, for an
+override, a person's reason). Plugs, derived lines, conflicting sources and missing years are
+listed for review rather than hidden.
