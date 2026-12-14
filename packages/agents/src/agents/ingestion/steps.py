@@ -1,7 +1,10 @@
 """The three LLM steps of ingestion: classify, triage, extract."""
 
 import asyncio
-from collections.abc import Sequence
+import logging
+import time
+from collections.abc import Awaitable, Callable, Sequence
+from typing import Any
 
 from agents.ingestion import prompts
 from agents.ingestion.config import IngestionConfig
@@ -16,6 +19,13 @@ from agents.ingestion.schemas import (
 )
 from agents.llm import ContentPart, ImagePart, LLMResult, LLMUsage, StructuredLLM, TextPart
 from docproc import PageContent, render_page_png
+
+logger = logging.getLogger(__name__)
+BatchSink = Callable[[dict[str, Any]], Awaitable[None]]
+
+
+async def _no_batch_sink(_payload: dict[str, Any]) -> None:
+    return None
 
 
 def _page_block(page: PageContent, *, limit: int | None = None) -> str:
@@ -77,6 +87,8 @@ async def extract(
     pages: Sequence[PageContent],
     page_numbers: Sequence[int],
     config: IngestionConfig,
+    *,
+    on_batch: BatchSink = _no_batch_sink,
 ) -> tuple[list[ExtractedFact], list[LLMUsage]]:
     by_number = {p.page_number: p for p in pages}
     batches = [
@@ -84,25 +96,44 @@ async def extract(
         for i in range(0, len(page_numbers), config.pages_per_batch)
     ]
     semaphore = asyncio.Semaphore(config.max_concurrency)
+    done = 0
 
-    async def run(batch: list[int]) -> LLMResult[ExtractionResult]:
+    async def run(index: int, batch: list[int]) -> LLMResult[ExtractionResult]:
+        nonlocal done
         content: list[ContentPart] = []
         for number in batch:
             page = by_number[number]
             content.append(TextPart(_page_block(page)))
             if page.ocr_used:
                 # OCR misreads digits; the model reads the image, we verify against both.
-                content.append(ImagePart(render_page_png(pdf, number, dpi=config.page_image_dpi)))
+                png = await asyncio.to_thread(
+                    render_page_png, pdf, number, dpi=config.page_image_dpi
+                )
+                content.append(ImagePart(png))
         async with semaphore:
-            return await llm.parse(
+            logger.info("Extraction batch %d/%d: pages %s", index + 1, len(batches), batch)
+            started = time.monotonic()
+            result = await llm.parse(
                 model=config.strong_model,
                 system=prompts.EXTRACT,
                 content=content,
                 output_type=ExtractionResult,
-                max_tokens=16000,
+                max_tokens=config.extract_max_tokens,
                 effort=config.extract_effort,
             )
+        done += 1
+        await on_batch(
+            {
+                "batch": f"{done}/{len(batches)}",
+                "pages": batch,
+                "facts": len(result.output.facts),
+                "seconds": round(time.monotonic() - started, 1),
+                "output_tokens": result.usage.output_tokens,
+                "thinking_tokens": result.usage.thinking_tokens,
+            }
+        )
+        return result
 
-    results = await asyncio.gather(*(run(b) for b in batches))
+    results = await asyncio.gather(*(run(i, b) for i, b in enumerate(batches)))
     facts = [fact for r in results for fact in r.output.facts]
     return facts, [r.usage for r in results]

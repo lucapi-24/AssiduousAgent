@@ -1,8 +1,9 @@
+import asyncio
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from google.genai import types
+from google.genai import errors, types
 from pydantic import BaseModel
 
 from agents.gemini import GeminiLLM
@@ -83,7 +84,98 @@ def test_build_llm_by_provider() -> None:
 def test_ingestion_config_per_provider() -> None:
     gemini = IngestionConfig.for_provider("gemini")
     assert gemini.strong_model.startswith("gemini-")
-    assert gemini.max_concurrency == 2
+    assert (gemini.max_concurrency, gemini.extract_effort) == (3, "low")
+    tuned = IngestionConfig.for_provider("gemini", max_concurrency=1, extract_effort="high")
+    assert (tuned.max_concurrency, tuned.extract_effort) == (1, "high")
     claude = IngestionConfig.for_provider("anthropic", strong_model="claude-sonnet-5-5")
     assert claude.fast_model == "claude-haiku-5-5"
     assert claude.strong_model == "claude-sonnet-5-5"
+
+
+async def test_gemini_retries_busy_model_and_logs_it(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr("agents.gemini.asyncio.sleep", AsyncMock())
+    busy = errors.ServerError(503, {"error": {"code": 503, "status": "UNAVAILABLE"}})
+    client, generate = _client(_response('{"company": "Senus PLC", "pages": 31}'))
+    generate.side_effect = [busy, _response('{"company": "Senus PLC", "pages": 31}')]
+
+    with caplog.at_level("WARNING", logger="agents.gemini"):
+        result = await GeminiLLM(client).parse(
+            model="gemini-3.8-flash",
+            system="Classify.",
+            content=[TextPart("page")],
+            output_type=Answer,
+            max_tokens=500,
+            effort="low",
+        )
+
+    assert result.output.pages == 31
+    assert generate.await_count == 2
+    assert "HTTP 503 UNAVAILABLE, retry 1/3" in caplog.text
+
+
+async def test_gemini_honours_retry_delay_and_gives_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    sleep = AsyncMock()
+    monkeypatch.setattr("agents.gemini.asyncio.sleep", sleep)
+    quota = errors.ClientError(
+        429,
+        {
+            "error": {
+                "code": 429,
+                "status": "RESOURCE_EXHAUSTED",
+                "details": [
+                    {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "7s"}
+                ],
+            }
+        },
+    )
+    client, generate = _client(_response("{}"))
+    generate.side_effect = quota
+
+    with pytest.raises(LLMError, match="failed after 2 attempts"):
+        await GeminiLLM(client, attempts=2).parse(
+            model="gemini-3.8-flash",
+            system="Classify.",
+            content=[TextPart("page")],
+            output_type=Answer,
+            max_tokens=500,
+            effort="low",
+        )
+    sleep.assert_awaited_once_with(8.0)
+
+
+async def test_gemini_times_out_a_stalled_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("agents.gemini._STALL_GRACE_S", 0.0)
+
+    async def stall(**_kwargs: Any) -> None:
+        await asyncio.Event().wait()
+
+    client, generate = _client(_response("{}"))
+    generate.side_effect = stall
+
+    with pytest.raises(LLMError, match="TimeoutError"):
+        await GeminiLLM(client, timeout_s=0.05, attempts=1).parse(
+            model="gemini-3.8-flash",
+            system="Classify.",
+            content=[TextPart("page")],
+            output_type=Answer,
+            max_tokens=500,
+            effort="low",
+        )
+
+
+async def test_gemini_max_tokens_reports_thinking() -> None:
+    response = _response("{", finish=types.FinishReason.MAX_TOKENS)
+    response.usage_metadata.thoughts_token_count = 480
+    client, _ = _client(response)
+
+    with pytest.raises(LLMError, match="480 of 500 spent thinking"):
+        await GeminiLLM(client).parse(
+            model="gemini-3.8-flash",
+            system="Classify.",
+            content=[TextPart("page")],
+            output_type=Answer,
+            max_tokens=500,
+            effort="low",
+        )

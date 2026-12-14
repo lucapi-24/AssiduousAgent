@@ -37,6 +37,7 @@ class LLMUsage:
     input_tokens: int
     output_tokens: int
     cache_read_input_tokens: int = 0
+    thinking_tokens: int = 0  # reasoning tokens, billed and timed as output (Gemini reports them)
 
 
 @dataclass(frozen=True, slots=True)

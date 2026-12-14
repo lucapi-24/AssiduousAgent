@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import Literal
 
-from agents.llm import StructuredLLM
+from agents.llm import Effort, StructuredLLM
 
 Provider = Literal["gemini", "anthropic"]
 
@@ -19,8 +19,13 @@ DEFAULT_MODELS: dict[Provider, ModelPair] = {
     "gemini": ModelPair(fast="gemini-3.8-flash", strong="gemini-3.8-flash"),
     "anthropic": ModelPair(fast="claude-haiku-5-5", strong="claude-opus-5-5"),
 }
-# Parallel extraction calls per document; free tiers have low per-minute quotas.
-DEFAULT_CONCURRENCY: dict[Provider, int] = {"gemini": 2, "anthropic": 4}
+# Parallel extraction calls per document. Gemini's free tier allows a few requests per minute;
+# 429s are retried, so a small pool is faster overall than strict serialisation.
+DEFAULT_CONCURRENCY: dict[Provider, int] = {"gemini": 3, "anthropic": 4}
+# Reasoning spent on extraction. Gemini Flash reads printed tables well without much thinking,
+# and its thinking tokens are generated before the answer, so "medium" mostly adds latency.
+# Every figure is verified against the page in code either way.
+DEFAULT_EXTRACT_EFFORT: dict[Provider, Effort] = {"gemini": "low", "anthropic": "medium"}
 
 
 def build_llm(provider: Provider, api_key: str | None) -> StructuredLLM:

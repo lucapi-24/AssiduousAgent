@@ -18,7 +18,7 @@ from agents.ingestion.schemas import (
 )
 from agents.llm import ImagePart
 from agents.testing import FakeLLM
-from docproc import Scale
+from docproc import PageContent, Scale
 
 requires_tesseract = pytest.mark.skipif(
     shutil.which("tesseract") is None, reason="tesseract not installed"
@@ -94,8 +94,24 @@ async def test_scanned_statement_is_extracted_and_verified(scanned_pnl: bytes) -
         ]
     )
     llm = FakeLLM().queue(classification(), triage, extraction)
+    events: list[str] = []
 
-    result = await ingest_document(scanned_pnl, llm, IngestionConfig(page_image_dpi=50))
+    async def sink(kind: str, _payload: dict[str, Any]) -> None:
+        events.append(kind)
+
+    result = await ingest_document(scanned_pnl, llm, IngestionConfig(page_image_dpi=50), sink)
+
+    # Extra OCR passes run only for the extracted page and are kept for verification.
+    assert len(result.pages[0].ocr_alternatives) == 2
+    assert events == [
+        "pages_extracted",
+        "classified",
+        "pages_selected",
+        "ocr_verified_pages",
+        "extract_batch_done",
+        "facts_extracted",
+        "checks_completed",
+    ]
 
     statuses = {(f.fact.label, f.fact.period_end): f.status for f in result.facts}
     assert statuses[("Turnover", "2026-06-30")] is Verification.VERIFIED_OCR
@@ -133,3 +149,13 @@ async def test_parent_company_pages_are_not_extracted(senus_agm: bytes) -> None:
     extract_call = llm.calls[-1]
     assert len(extract_call.content) == 1
     assert "=== PAGE 1 " in extract_call.content[0].text  # type: ignore[union-attr]
+
+
+async def test_given_pages_skip_pdf_parsing(senus_agm: bytes) -> None:
+    llm = FakeLLM().queue(classification(relevant=False))
+    cached = [PageContent(1, "Cached text of page one", [])]
+
+    result = await ingest_document(senus_agm, llm, pages=cached)
+
+    assert result.pages == cached
+    assert "Cached text of page one" in llm.calls[0].content[0].text  # type: ignore[union-attr]

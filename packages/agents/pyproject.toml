@@ -9,6 +9,7 @@ dependencies = [
     "anthropic>=2.19",
     "docproc",
     "google-genai>=2.8",
+    "httpx>=0.28",  # transport of google-genai; its timeout errors are retried
 ]
 
 [build-system]

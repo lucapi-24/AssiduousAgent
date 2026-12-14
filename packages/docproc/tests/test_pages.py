@@ -3,7 +3,7 @@ from decimal import Decimal
 
 import pytest
 
-from docproc import Scale, extract_pages, find_amount, render_page_png
+from docproc import Scale, add_ocr_alternatives, extract_pages, find_amount, render_page_png
 
 
 def test_text_pdf_uses_text_layer(senus_agm: bytes) -> None:
@@ -21,9 +21,15 @@ def test_scanned_page_without_ocr_is_flagged(scanned_pnl: bytes) -> None:
 
 @pytest.mark.skipif(shutil.which("tesseract") is None, reason="tesseract not installed")
 def test_scanned_page_is_ocrd_and_numbers_are_findable(scanned_pnl: bytes) -> None:
-    (page,) = extract_pages(scanned_pnl)
+    progress: list[tuple[int, int]] = []
+    (page,) = extract_pages(
+        scanned_pnl, on_progress=lambda done, total: progress.append((done, total))
+    )
     assert page.ocr_used
     assert "PROFIT AND LOSS" in page.text.upper()
+    assert page.ocr_alternatives == ()  # extra passes only run on pages we extract from
+    assert progress == [(1, 1)]
+    (page,) = add_ocr_alternatives(scanned_pnl, [page], [1])
     assert len(page.ocr_alternatives) == 2
     # FY2026 turnover is read correctly; FY2026 cost of sales (178,355) is misread by the
     # first pass and only confirmed by another one.
@@ -35,3 +41,8 @@ def test_scanned_page_is_ocrd_and_numbers_are_findable(scanned_pnl: bytes) -> No
 def test_render_page_png(senus_agm: bytes) -> None:
     png = render_page_png(senus_agm, 1, dpi=50)
     assert png.startswith(b"\x89PNG")
+
+
+def test_ocr_alternatives_skip_pages_not_requested(scanned_pnl: bytes) -> None:
+    (page,) = extract_pages(scanned_pnl, ocr=False)
+    assert add_ocr_alternatives(scanned_pnl, [page], [1]) == [page]  # not OCR'd: nothing to add

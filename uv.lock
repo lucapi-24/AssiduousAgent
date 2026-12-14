@@ -26,6 +26,7 @@ dependencies = [
     { name = "docproc" },
     { name = "fin-engine" },
     { name = "google-genai" },
+    { name = "httpx" },
     { name = "pydantic" },
 ]
 
@@ -35,6 +36,7 @@ requires-dist = [
     { name = "docproc", editable = "packages/docproc" },
     { name = "fin-engine", editable = "packages/fin_engine" },
     { name = "google-genai", specifier = ">=2.8" },
+    { name = "httpx", specifier = ">=0.28" },
     { name = "pydantic", specifier = ">=2.10" },
 ]
 

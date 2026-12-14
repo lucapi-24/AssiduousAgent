@@ -71,7 +71,8 @@ with a JSON schema (`strict: true`) and validates its input again before running
 
 - Every extracted number appears on its cited page (text layer or OCR text). Old 1-bit scans
   make Tesseract misread digits (e.g. Senus `178,355` read as `178,365`), so scanned pages are
-  OCR'd in three passes and also shown to the model as images. A number no pass confirms is
+  OCR'd (one pass for every page, two more for the pages figures are extracted from) and
+  also shown to the model as images. A number no pass confirms is
   marked `needs_review_scan`, not rejected; the arithmetic checks below then decide.
 - Statement subtotals add up; balance sheet balances; cash reconciles.
 - The same figure agrees across documents (e.g. FY2025 in the annual report vs the comparative
@@ -114,9 +115,9 @@ planner agent. Adding a stage means adding a state and its checks, not re-prompt
 ## Implementation notes (ingestion)
 
 - `packages/docproc`: validation, per-page text and tables (pdfplumber, layout mode), OCR
-  fallback (Tesseract, three passes), amount matching (`1,234`, `(1,234)`, `€837k`, `20.7m`).
+  fallback (Tesseract, pages in parallel; extra passes only on extracted pages), amount matching (`1,234`, `(1,234)`, `€837k`, `20.7m`).
 - `packages/agents/ingestion`: classify and triage with `claude-haiku-5-5`, extract with
-  `claude-opus-5-5` in batches of 4 pages; verification, statement ties and cross-document
+  `claude-opus-5-5` in batches of 2 pages; verification, statement ties and cross-document
   reconciliation in plain code.
 - `apps/api`: upload (validated, deduplicated, stored under opaque keys) → arq job →
   `document_pages`, `extracted_facts`, `agent_events`. Discarded documents can be restored with

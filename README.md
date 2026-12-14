@@ -75,8 +75,8 @@ The provider is configuration, not code (`LLM_PROVIDER`). Agents depend only on 
 | `anthropic` | `claude-haiku-5-5` / `claude-opus-5-5` | `ANTHROPIC_API_KEY` |
 
 Override models with `LLM_FAST_MODEL` / `LLM_STRONG_MODEL`. Free-tier quotas are per project and
-return 429 when exceeded; the Gemini client backs off and retries, and extraction runs at most
-two calls in parallel. On the free tier Google may use prompts to improve its products, which is
+return 429 when exceeded; the Gemini client backs off and retries (each retry is logged, each call
+has a 180 s timeout), and extraction runs at most three calls in parallel. On the free tier Google may use prompts to improve its products, which is
 acceptable for public filings but not for confidential documents.
 
 Try it on a PDF without the web app:
@@ -85,6 +85,10 @@ Try it on a PDF without the web app:
 export GEMINI_API_KEY=...        # PowerShell: $env:GEMINI_API_KEY="..."
 uv run python -m agents.ingestion samples/senus/Senus-PLC-Annual-Report-and-CFS-FY2026.pdf --out senus.json
 ```
+
+The CLI logs every step and model call with its duration and tokens. OCR and model answers are
+cached under `.cache/` by content hash, so a re-run only redoes what changed (`--no-cache` to
+skip it; `--concurrency` and `--effort` to tune extraction).
 
 ## Getting started
 

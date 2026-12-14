@@ -5,6 +5,8 @@ worker can persist and stream it.
 """
 
 import asyncio
+import logging
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -15,15 +17,20 @@ from agents.ingestion.config import IngestionConfig
 from agents.ingestion.schemas import DocumentClassification, PageTriage
 from agents.ingestion.verify import VerifiedFact, statement_checks, verify_facts
 from agents.llm import LLMUsage, StructuredLLM
-from docproc import PageContent, extract_pages
+from docproc import PageContent, add_ocr_alternatives, extract_pages
 from docproc.numbers import SCALE_FACTOR
 from fin_engine import CheckResult
 
+logger = logging.getLogger(__name__)
 EventSink = Callable[[str, dict[str, Any]], Awaitable[None]]
 
 
 async def _ignore(_type: str, _payload: dict[str, Any]) -> None:
     return None
+
+
+def _since(started: float) -> float:
+    return round(time.monotonic() - started, 1)
 
 
 @dataclass
@@ -47,35 +54,68 @@ async def ingest_document(
     on_event: EventSink = _ignore,
     *,
     force_relevant: bool = False,
+    pages: list[PageContent] | None = None,
 ) -> IngestionResult:
-    """Run ingestion. ``force_relevant`` keeps going when a person overrode a discard."""
+    """Run ingestion. ``force_relevant`` keeps going when a person overrode a discard.
+
+    ``pages`` skips PDF parsing and OCR when the caller already has them (e.g. a local cache).
+    """
     config = config or IngestionConfig()
 
-    # PDF parsing and OCR are CPU-bound: keep them off the event loop.
-    pages = await asyncio.to_thread(extract_pages, pdf)
-    scanned = sum(p.ocr_used for p in pages)
-    await on_event("pages_extracted", {"pages": len(pages), "ocr_pages": scanned})
+    def ocr_progress(done: int, total: int) -> None:
+        if done == total or done % 5 == 0:
+            logger.info("OCR %d/%d", done, total)
 
+    started = time.monotonic()
+    if pages is None:
+        # PDF parsing and OCR are CPU-bound: keep them off the event loop.
+        pages = await asyncio.to_thread(extract_pages, pdf, on_progress=ocr_progress)
+    scanned = sum(p.ocr_used for p in pages)
+    await on_event(
+        "pages_extracted",
+        {"pages": len(pages), "ocr_pages": scanned, "seconds": _since(started)},
+    )
+
+    started = time.monotonic()
     classified = await steps.classify(llm, pages, config)
     result = IngestionResult(
         pages=pages, classification=classified.output, usage=[classified.usage]
     )
-    await on_event("classified", classified.output.model_dump(mode="json"))
+    await on_event(
+        "classified", {**classified.output.model_dump(mode="json"), "seconds": _since(started)}
+    )
     if result.discarded and not force_relevant:
         await on_event("discarded", {"reason": classified.output.relevance_reason})
         return result
 
+    started = time.monotonic()
     triaged = await steps.triage(llm, pages, config)
     result.triage = triaged.output
     result.usage.append(triaged.usage)
     selected = steps.pages_to_extract(triaged.output)
-    await on_event("pages_selected", {"pages": selected})
+    await on_event("pages_selected", {"pages": selected, "seconds": _since(started)})
 
-    facts, usage = await steps.extract(llm, pdf, pages, selected, config)
+    # Extra OCR passes (only used to verify figures) for the pages we extract from.
+    started = time.monotonic()
+    pages = await asyncio.to_thread(
+        add_ocr_alternatives, pdf, pages, selected, on_progress=ocr_progress
+    )
+    result.pages = pages
+    if any(p.ocr_used for p in pages if p.page_number in selected):
+        await on_event("ocr_verified_pages", {"pages": selected, "seconds": _since(started)})
+
+    async def batch_done(payload: dict[str, Any]) -> None:
+        await on_event("extract_batch_done", payload)
+
+    started = time.monotonic()
+    facts, usage = await steps.extract(llm, pdf, pages, selected, config, on_batch=batch_done)
     result.usage.extend(usage)
     result.facts = verify_facts(facts, pages)
     verified = sum(f.is_verified for f in result.facts)
-    await on_event("facts_extracted", {"facts": len(result.facts), "verified": verified})
+    await on_event(
+        "facts_extracted",
+        {"facts": len(result.facts), "verified": verified, "seconds": _since(started)},
+    )
 
     scale = classified.output.scale
     tolerance = SCALE_FACTOR[scale] if scale else Decimal(1)

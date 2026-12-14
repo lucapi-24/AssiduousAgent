@@ -39,3 +39,6 @@ samples/
 blkdocuments/
 senusdocuments/
 *.tgz
+
+# Local caches (OCR and model answers of the ingestion CLI)
+.cache/

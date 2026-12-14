@@ -6,30 +6,70 @@
 Credentials: ``GEMINI_API_KEY`` (free key from Google AI Studio) for Gemini, or
 ``ANTHROPIC_API_KEY`` / ``ant auth login`` for Claude. Useful to tune prompts against the
 sample documents without the web app.
+
+Re-runs are cheap: the OCR of each PDF and every model answer are cached under ``.cache/``
+(keyed by content hash), so only what changed is recomputed. ``--no-cache`` disables it.
 """
 
 import argparse
 import asyncio
+import hashlib
 import json
+import logging
+import time
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
+from agents.cache import CachedLLM
 from agents.ingestion import IngestionConfig, ingest_document
+from agents.llm import StructuredLLM
 from agents.providers import Provider, build_llm
+from docproc import PageContent
+
+CACHE_DIR = Path(".cache/ingestion")
 
 
-async def _run(pdf: bytes, provider: Provider, *, force: bool) -> dict[str, Any]:
+def _load_pages(path: Path) -> list[PageContent] | None:
+    if not path.is_file():
+        return None
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    return [
+        PageContent(
+            **{**p, "tables": p["tables"], "ocr_alternatives": tuple(p["ocr_alternatives"])}
+        )
+        for p in raw
+    ]
+
+
+def _save_pages(path: Path, pages: list[PageContent]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps([asdict(p) for p in pages]), encoding="utf-8")
+
+
+async def _run(pdf: bytes, args: argparse.Namespace) -> dict[str, Any]:
+    provider: Provider = args.provider
+    started = time.monotonic()
+
     async def show(kind: str, payload: dict[str, Any]) -> None:
-        print(f"[{kind}] {json.dumps(payload, default=str)[:300]}")
+        elapsed = time.monotonic() - started
+        print(f"[{elapsed:6.1f}s] [{kind}] {json.dumps(payload, default=str)[:300]}")
 
-    result = await ingest_document(
-        pdf,
-        build_llm(provider, None),  # each SDK reads its own key from the environment
-        IngestionConfig.for_provider(provider),
-        show,
-        force_relevant=force,
+    llm: StructuredLLM = build_llm(provider, None)  # each SDK reads its key from the environment
+    pages = None
+    pages_path = CACHE_DIR / "pages" / f"{hashlib.sha256(pdf).hexdigest()}.json"
+    if not args.no_cache:
+        llm = CachedLLM(llm, CACHE_DIR / "llm")
+        pages = _load_pages(pages_path)
+        if pages is not None:
+            print(f"Using cached OCR from {pages_path}")
+
+    config = IngestionConfig.for_provider(
+        provider, max_concurrency=args.concurrency, extract_effort=args.effort
     )
+    result = await ingest_document(pdf, llm, config, show, force_relevant=args.force, pages=pages)
+    if not args.no_cache:
+        _save_pages(pages_path, result.pages)
     return {
         "classification": result.classification.model_dump(mode="json"),
         "discarded": result.discarded,
@@ -39,6 +79,7 @@ async def _run(pdf: bytes, provider: Provider, *, force: bool) -> dict[str, Any]
         ],
         "checks": [{**asdict(c), "difference": str(c.difference)} for c in result.checks],
         "usage": [asdict(u) for u in result.usage],
+        "seconds": round(time.monotonic() - started, 1),
     }
 
 
@@ -50,8 +91,23 @@ def main() -> None:
         "--force", action="store_true", help="Extract even if classified irrelevant"
     )
     parser.add_argument("--provider", choices=["gemini", "anthropic"], default="gemini")
+    parser.add_argument("--concurrency", type=int, help="Parallel extraction calls")
+    parser.add_argument(
+        "--effort", choices=["low", "medium", "high"], help="Reasoning effort for extraction"
+    )
+    parser.add_argument("--no-cache", action="store_true", help="Ignore and do not write .cache/")
+    parser.add_argument("-v", "--verbose", action="store_true", help="Log HTTP requests too")
     args = parser.parse_args()
-    report = asyncio.run(_run(args.pdf.read_bytes(), args.provider, force=args.force))
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        datefmt="%H:%M:%S",
+    )
+    if not args.verbose:
+        for noisy in ("httpx", "google_genai", "pdfminer"):
+            logging.getLogger(noisy).setLevel(logging.WARNING)
+    report = asyncio.run(_run(args.pdf.read_bytes(), args))
+    print(f"Done in {report['seconds']}s: {len(report['facts'])} facts")
     if args.out:
         args.out.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
         print(f"Wrote {args.out}")

@@ -1,9 +1,14 @@
 """``StructuredLLM`` backed by the Gemini API (works with the free tier of Google AI Studio)."""
 
+import asyncio
+import logging
+import random
+import time
 from typing import Any
 
+import httpx
 from google import genai
-from google.genai import types
+from google.genai import errors, types
 from pydantic import BaseModel, ValidationError
 
 from agents.llm import ContentPart, Effort, LLMError, LLMResult, LLMUsage, TextPart
@@ -15,10 +20,17 @@ _THINKING = {
     "xhigh": types.ThinkingLevel.HIGH,
     "max": types.ThinkingLevel.HIGH,
 }
-# Free-tier quotas answer 429 often; back off and retry instead of failing the document.
-_RETRY = types.HttpRetryOptions(
-    attempts=6, initial_delay=5.0, max_delay=90.0, http_status_codes=[429, 500, 503]
-)
+logger = logging.getLogger(__name__)
+
+# One request may not hang the document: past this the call is cancelled and retried.
+DEFAULT_TIMEOUT_S = 180.0
+_STALL_GRACE_S = 10.0  # extra wait on top of the HTTP timeout before cancelling the call
+# Free-tier quotas answer 429 and busy models 503; back off and retry instead of failing the
+# document. Retries are ours (not the SDK's) so every one is logged with its reason.
+_RETRY_STATUS = {408, 429, 500, 502, 503, 504}
+DEFAULT_ATTEMPTS = 4
+_INITIAL_DELAY_S = 4.0
+_MAX_DELAY_S = 60.0
 _BAD_FINISH = {
     types.FinishReason.MAX_TOKENS: "ran out of output tokens",
     types.FinishReason.SAFETY: "blocked the response for safety",
@@ -32,11 +44,68 @@ def _to_part(part: ContentPart) -> types.Part:
     return types.Part.from_bytes(data=part.png, mime_type="image/png")
 
 
+def _retry_delay(exc: errors.APIError, attempt: int) -> float:
+    """Honour the server's RetryInfo when a 429 carries one, else exponential backoff."""
+    body = exc.details if isinstance(exc.details, dict) else {}
+    error = body.get("error", body)
+    details = error.get("details", []) if isinstance(error, dict) else []
+    for detail in details if isinstance(details, list) else []:
+        delay = detail.get("retryDelay") if isinstance(detail, dict) else None
+        if isinstance(delay, str) and delay.endswith("s"):
+            try:
+                return min(float(delay[:-1]) + 1, _MAX_DELAY_S)
+            except ValueError:
+                break
+    return min(_INITIAL_DELAY_S * 2.0**attempt, _MAX_DELAY_S) * random.uniform(0.8, 1.2)  # noqa: S311
+
+
 class GeminiLLM:
-    def __init__(self, client: genai.Client | None = None, *, api_key: str | None = None) -> None:
+    def __init__(
+        self,
+        client: genai.Client | None = None,
+        *,
+        api_key: str | None = None,
+        timeout_s: float = DEFAULT_TIMEOUT_S,
+        attempts: int = DEFAULT_ATTEMPTS,
+    ) -> None:
         self._client = client or genai.Client(
-            api_key=api_key, http_options=types.HttpOptions(retry_options=_RETRY)
+            api_key=api_key, http_options=types.HttpOptions(timeout=int(timeout_s * 1000))
         )
+        self._timeout_s = timeout_s
+        self._attempts = attempts
+
+    async def _generate(self, model: str, contents: Any, config: Any) -> Any:
+        for attempt in range(self._attempts):
+            started = time.monotonic()
+            delay = min(_INITIAL_DELAY_S * 2.0**attempt, _MAX_DELAY_S)
+            try:
+                # Belt and braces: the HTTP timeout does not cover every stall of the stream.
+                return await asyncio.wait_for(
+                    self._client.aio.models.generate_content(
+                        model=model, contents=contents, config=config
+                    ),
+                    timeout=self._timeout_s + _STALL_GRACE_S,
+                )
+            except errors.APIError as exc:
+                if exc.code not in _RETRY_STATUS:
+                    raise
+                reason = f"HTTP {exc.code} {exc.status or ''}".strip()
+                delay = _retry_delay(exc, attempt)
+            except (TimeoutError, httpx.TimeoutException, httpx.TransportError) as exc:
+                reason = f"{type(exc).__name__} after {time.monotonic() - started:.0f}s"
+            if attempt == self._attempts - 1:
+                msg = f"{model} failed after {self._attempts} attempts ({reason})"
+                raise LLMError(msg)
+            logger.warning(
+                "%s: %s, retry %d/%d in %.0fs",
+                model,
+                reason,
+                attempt + 1,
+                self._attempts - 1,
+                delay,
+            )
+            await asyncio.sleep(delay)
+        raise AssertionError("unreachable")  # pragma: no cover
 
     async def parse[T: BaseModel](
         self,
@@ -56,15 +125,19 @@ class GeminiLLM:
             thinking_config=types.ThinkingConfig(thinking_level=_THINKING[effort]),
         )
         contents: Any = [types.Content(role="user", parts=[_to_part(p) for p in content])]
-        response = await self._client.aio.models.generate_content(
-            model=model, contents=contents, config=config
-        )
+        started = time.monotonic()
+        response = await self._generate(model, contents, config)
+        elapsed = time.monotonic() - started
         candidate = response.candidates[0] if response.candidates else None
         if candidate is None:
             msg = f"{model} returned no candidates ({response.prompt_feedback})"
             raise LLMError(msg)
         if candidate.finish_reason in _BAD_FINISH:
             msg = f"{model} {_BAD_FINISH[candidate.finish_reason]}"
+            meta = response.usage_metadata
+            if meta and candidate.finish_reason == types.FinishReason.MAX_TOKENS:
+                # Thinking tokens count against max_output_tokens on Gemini.
+                msg += f" ({meta.thoughts_token_count or 0} of {max_tokens} spent thinking)"
             raise LLMError(msg)
         try:
             output = output_type.model_validate_json(response.text or "")
@@ -72,12 +145,22 @@ class GeminiLLM:
             msg = f"{model} returned JSON that does not match {output_type.__name__}"
             raise LLMError(msg) from exc
         usage = response.usage_metadata
-        return LLMResult(
+        result = LLMResult(
             output=output,
             usage=LLMUsage(
                 model=model,
                 input_tokens=(usage.prompt_token_count or 0) if usage else 0,
                 output_tokens=(usage.candidates_token_count or 0) if usage else 0,
                 cache_read_input_tokens=(usage.cached_content_token_count or 0) if usage else 0,
+                thinking_tokens=(usage.thoughts_token_count or 0) if usage else 0,
             ),
         )
+        logger.info(
+            "%s answered in %.1fs (in %d, out %d, thinking %d tokens)",
+            model,
+            elapsed,
+            result.usage.input_tokens,
+            result.usage.output_tokens,
+            result.usage.thinking_tokens,
+        )
+        return result
