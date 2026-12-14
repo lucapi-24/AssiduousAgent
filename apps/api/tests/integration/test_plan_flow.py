@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from agents.assumptions import AssumptionsConfig
 from agents.assumptions.schemas import DriverProposal, DriverReview, RiskNote
 from agents.facts import records_from_report
+from agents.forecast.schemas import Commentary, CommentaryPoint
 from agents.ingestion.schemas import DocumentType
 from agents.testing import FakeLLM
 from assiduous_api.core.config import Settings
@@ -174,7 +175,76 @@ async def test_plan_run_from_historicals_to_overridden_drivers(
     assert growth["baseline"].startswith("0.192")
     assert growth["overrides"][0]["reason"] == "Senus 2030 target"
 
+    await _forecast(client, sessionmaker, headers, queue, run_id)
     await _override_historicals(client, sessionmaker, headers, queue, run_id)
+
+
+async def _forecast(
+    client: httpx.AsyncClient,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    headers: dict[str, str],
+    queue: FakeQueue,
+    run_id: str,
+) -> None:
+    """Approved drivers → 5-year forecast and budget → a person changes one year's input."""
+    early = await client.post(
+        f"/plan-runs/{run_id}/forecast/overrides",
+        json={"input": "minimum_cash", "value": "50000", "reason": "buffer"},
+        headers=headers,
+    )
+    assert early.status_code == 409  # the drivers are not approved yet
+    approved = await client.post(f"/plan-runs/{run_id}/approve", json={}, headers=headers)
+    assert approved.json()["current_stage"] == "forecast"
+    commentary = Commentary(points=[CommentaryPoint(text="Revenue reaches {M1} in FY2026.")])
+    await _run_queued(queue, sessionmaker, FakeLLM().queue(commentary))
+    detail = (await client.get(f"/plan-runs/{run_id}", headers=headers)).json()
+    forecast = _stage(detail, "forecast")
+    assert forecast["status"] == "awaiting_review", forecast["error"]
+    assert all(c["passed"] for c in forecast["checks"])
+    payload = forecast["output"]["payload"]
+    assert [c["label"] for c in payload["columns"]] == [
+        "FY2026",
+        "FY2027",
+        "FY2028",
+        "FY2029",
+        "FY2030",
+        "FY2031",
+    ]
+    assert len(payload["budget"]["months"]) == 12
+    growth = next(i for i in payload["inputs"] if i["key"] == "revenue_growth")
+    assert growth["values"][0]["value"].startswith("0.5")  # the overridden driver
+    assert growth["driver_method"] == "override"
+    assert payload["commentary"][0].startswith("Revenue reaches €")
+    fy27 = payload["columns"][1]["values"]
+    assert fy27["revenue"] == "1497003.00"
+
+    bad_year = await client.post(
+        f"/plan-runs/{run_id}/forecast/overrides",
+        json={"input": "revenue_growth", "year": "FY2040", "value": "0.3", "reason": "later"},
+        headers=headers,
+    )
+    assert bad_year.status_code == 409
+    changed = await client.post(
+        f"/plan-runs/{run_id}/forecast/overrides",
+        json={"input": "revenue_growth", "year": "FY2028", "value": "0.3", "reason": "slower"},
+        headers=headers,
+    )
+    assert changed.status_code == 202
+    assert _stage(changed.json(), "forecast")["attempt"] == 2
+    await _run_queued(queue, sessionmaker)  # no commentary queued: the forecast still stands
+    detail = (await client.get(f"/plan-runs/{run_id}", headers=headers)).json()
+    payload = _stage(detail, "forecast")["output"]["payload"]
+    growth = next(i for i in payload["inputs"] if i["key"] == "revenue_growth")
+    assert [v["origin"] for v in growth["values"]][:3] == ["driver", "override", "driver"]
+    assert growth["values"][1]["override"]["reason"] == "slower"
+    assert any(n.startswith("Commentary unavailable") for n in payload["notes"])
+
+    # A failed or stale stage can be run again on request.
+    rerun = await client.post(f"/plan-runs/{run_id}/stages/forecast/rerun", headers=headers)
+    assert rerun.status_code == 202
+    again = await client.post(f"/plan-runs/{run_id}/stages/forecast/rerun", headers=headers)
+    assert again.status_code == 409  # already queued
+    await _run_queued(queue, sessionmaker)
 
 
 async def _override_historicals(
@@ -200,6 +270,7 @@ async def _override_historicals(
     assert body["current_stage"] == "historicals"
     assert _stage(body, "historicals")["attempt"] == 2
     assert _stage(body, "assumptions")["status"] == "stale"
+    assert _stage(body, "forecast")["status"] == "stale"
     await _run_queued(queue, sessionmaker)
     detail = (await client.get(f"/plan-runs/{run_id}", headers=headers)).json()
     rerun = _stage(detail, "historicals")

@@ -1,6 +1,6 @@
 # 3. Agent design
 
-- Status: accepted (ingestion, historicals and assumptions implemented; later stages follow this design)
+- Status: accepted (ingestion, historicals, assumptions and forecast implemented; later stages follow this design)
 - Date: 2026-12-10
 
 ## Context
@@ -143,3 +143,16 @@ planner agent. Adding a stage means adding a state and its checks, not re-prompt
   would only add latency on a rate-limited free tier. The model sees the baseline drivers, KPIs
   and evidence under short ids (`F12`; models copy those reliably, UUIDs not), and code
   validates every cited id. The tool loop remains the option if the evidence outgrows a prompt.
+
+## Implementation notes (forecast)
+
+- The forecast is code only (`fin_engine.forecast`): drivers in, integrated statements out.
+  The first forecast year is built monthly (the budget) and aggregated, so the budget and the
+  plan are one model. A funding facility absorbs shortfalls instead of negative cash; its peak
+  and first draw are the funding need and runway that the scenarios stage will compare.
+- People change the forecast through inputs, not numbers: an override names an input, a year
+  (or all years) and a reason, and the stage re-runs. Overrides carry a scenario column so the
+  scenarios stage can store its adjustments in the same table.
+- The model only explains. Its commentary refers to figures by id and code inserts them, which
+  makes "every number in the narrative comes from the model" checkable rather than hoped for;
+  the same pattern is intended for the board report.

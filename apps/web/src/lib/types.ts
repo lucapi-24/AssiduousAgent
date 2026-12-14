@@ -160,3 +160,69 @@ export interface Driver {
   sources: Citation[];
   overrides: DriverOverride[];
 }
+
+export type ForecastStatement = "income_statement" | "balance_sheet" | "cash_flow" | "memo";
+
+export interface ForecastPeriod {
+  label: string;
+  kind: "actual" | "forecast" | "budget";
+  start: string;
+  end: string;
+  values: Record<string, string>;
+}
+
+export type InputOrigin = "driver" | "default" | "override";
+
+export interface ForecastInputValue {
+  year: string;
+  value: string;
+  origin: InputOrigin;
+  note: string;
+  override: { reason: string; author: string } | null;
+}
+
+export interface ForecastInput {
+  key: string;
+  description: string;
+  unit: Driver["unit"];
+  driver_method: DriverMethod | null;
+  values: ForecastInputValue[];
+}
+
+export interface FundingSummary {
+  lowest_unfunded_cash: string;
+  lowest_unfunded_cash_period: string;
+  peak_funding: string;
+  peak_funding_period: string | null;
+  first_funding_period: string | null;
+  runway_months: string | null;
+}
+
+export interface ForecastPayload {
+  currency: string | null;
+  line_order: string[];
+  statements: Record<string, ForecastStatement>;
+  columns: ForecastPeriod[];
+  kpis: Record<string, Record<string, string>>;
+  budget: {
+    year: string;
+    months: ForecastPeriod[];
+    h1_revenue_share: string | null;
+    h1_source: string | null;
+  };
+  inputs: ForecastInput[];
+  funding: FundingSummary;
+  checks: Check[];
+  issues: Issue[];
+  notes: string[];
+  commentary: string[];
+  rejected_commentary: string[];
+  sources: Record<string, SourceRef>;
+}
+
+export interface ForecastOverride {
+  input: string;
+  year: string | null;
+  value: string;
+  reason: string;
+}

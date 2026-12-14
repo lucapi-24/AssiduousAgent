@@ -4,8 +4,8 @@ A full-stack web application where a CFO uploads a company's documents and a pip
 agents builds a 3-statement financial model, a 5-year forecast, scenarios and a short board
 report. A person reviews and can override the output of every stage before the next one runs.
 
-> **Status:** document ingestion, 3-year historicals and drivers are implemented end to end
-> (packages, worker, API and web UI). Later stages follow `docs/adr/0003-agent-design.md`.
+> **Status:** document ingestion, 3-year historicals, drivers and the 5-year forecast with the
+> monthly budget are implemented end to end (packages, worker, API and web UI). Later stages follow `docs/adr/0003-agent-design.md`.
 
 ## Architecture
 
@@ -151,6 +151,47 @@ Every re-run is a new attempt, so earlier outputs and overrides stay in the audi
 Validated on the Senus FY2026 annual report extraction (golden test): FY2025 and FY2026 tie
 and balance (23/23 checks) with four small plugs shown for review (e.g. €99 of provisions).
 
+## 5-year forecast and monthly budget (stage 4)
+
+`fin_engine.forecast` builds an integrated P&L, balance sheet and cash flow (indirect) for five
+years from the closing balance sheet of the last historical year. No LLM touches a number.
+
+- **Inputs:** one value per year for each input: a person's override for that year (or for all
+  years), else the approved driver, else a stated fallback shown as `default` for review.
+  Two policies complete them: `minimum_cash` (cash buffer) and `funding_interest_rate`.
+- **Mechanics:** revenue grows at `revenue_growth`; cost of sales from `gross_margin`; cash
+  operating costs (excluding D&A) grow at `opex_growth`; investment is
+  `investment_to_revenue` × revenue in last year's capex / capitalised-development mix; D&A is
+  `da_to_fixed_assets` × opening fixed assets; receivables and payables follow debtor and
+  creditor days on trailing-twelve-month revenue and costs; tax is `tax_rate` × PBT (a credit
+  on losses when the historical rate is a credit); lines without a driver are held flat.
+- **Funding:** cash never goes negative silently. When cash would fall below `minimum_cash` a
+  funding facility is drawn and later surpluses repay it; its interest is charged on the
+  opening balance, so there is no circular reference. The peak facility is the funding need and
+  the month it is first drawn ends the cash runway (the inputs of the scenarios stage).
+- **Monthly budget:** the first forecast year (the current fiscal year) is built month by month
+  and its annual column is the sum of its months, so budget and plan cannot disagree. Revenue
+  follows last year's H1/H2 split when an interim revenue figure was extracted (cited), and
+  otherwise ramps through the year at the growth rate.
+- **Checks** for every year and month: the balance sheet balances, cash reconciles, cash-flow
+  closing cash equals balance-sheet cash, the opening balance sheet balances, and the twelve
+  months add up to the first year. A property test (Hypothesis) runs random drivers through the
+  engine and requires all of them to pass.
+- **Commentary (agent):** one optional model call explains the forecast. The model sees the
+  key figures as metric ids (`M12`) and must write every number as `{M12}`; code substitutes
+  the computed value and rejects any point with a digit the model typed (fiscal years and
+  month names aside), sending it back once. If the model fails, the forecast still stands.
+
+```bash
+uv run python -m agents.forecast senus.json --plan senus_plan.json --no-llm   # numbers only
+uv run python -m agents.forecast senus.json --plan senus_plan.json --out forecast.json
+```
+
+| Endpoint | What it does |
+| --- | --- |
+| `POST /plan-runs/{id}/forecast/overrides` | Set an input for one year (`"year": "FY2028"`) or all years, with a reason; the forecast is rebuilt |
+| `POST /plan-runs/{id}/stages/{stage}/rerun` | Run a stage again after it failed or went stale (e.g. a driver changed after approval) |
+
 ## Web app
 
 The Next.js app is a thin backend-for-frontend over the API:
@@ -165,8 +206,11 @@ The Next.js app is a thin backend-for-frontend over the API:
   → a plan: the six stages with their status, the agent activity feed (polled while a stage
   runs), the 3-year historicals (P&L, balance sheet, cash flow, KPIs, checks, plugs; click a
   line to see its source quote and override it) and the drivers (value, method, citations,
-  "model judgement" flag, override with a reason and history). A stage is approved from the
-  banner; failed checks have to be accepted explicitly.
+  "model judgement" flag, override with a reason and history) and the forecast (funding need
+  and runway tiles, the checked commentary, the inputs per year with their origin, click to
+  override one year or all, the integrated statements next to the last actual year, and the
+  12-month budget). A stage is approved from the banner; failed checks have to be accepted
+  explicitly; a failed or stale stage has a "Run again" button.
 
 ## Getting started
 
@@ -239,6 +283,7 @@ To be documented as the project progresses (tools used, prompts, how outputs wer
 
 Automatic checks: every extracted number is found on its cited page; statement subtotals tie;
 the balance sheet balances; cash reconciles within the year and across years; balance sheet cash
-equals cash flow closing cash; every driver cites at least one verified fact (or, for an
+equals cash flow closing cash; the forecast ties in every year and budget month and the budget
+adds up to the first forecast year; every driver cites at least one verified fact (or, for an
 override, a person's reason). Plugs, derived lines, conflicting sources and missing years are
 listed for review rather than hidden.

@@ -1,0 +1,256 @@
+from datetime import date
+from decimal import Decimal
+
+import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+from fin_engine import (
+    DriverKey,
+    Figure,
+    FiscalYear,
+    Line,
+    Override,
+    Severity,
+    build_historicals,
+)
+from fin_engine.forecast import (
+    FLine,
+    ForecastError,
+    Input,
+    InputOrigin,
+    allocate,
+    build_forecast,
+    forecast_year_ends,
+    month_ends,
+    month_label,
+    monthly_weights,
+    resolve_inputs,
+)
+
+FY26 = date(2026, 6, 30)
+D = Decimal
+
+
+def last_year(cash: int = 500, receivables: int = 250, payables: int = 100) -> FiscalYear:
+    """A small company: revenue 1,000, gross margin 80%, cash opex 700, D&A 50."""
+
+    def f(line: Line, amount: int) -> Figure:
+        return Figure(line, FY26, D(amount), f"{line}")
+
+    figures = [
+        f(Line.REVENUE, 1000),
+        f(Line.COST_OF_SALES, -200),
+        f(Line.ADMINISTRATIVE_EXPENSES, -750),  # includes D&A of 50
+        f(Line.DEPRECIATION_AMORTISATION, 50),
+        f(Line.OPERATING_PROFIT, 50),
+        f(Line.FINANCE_COSTS, -10),
+        f(Line.PROFIT_BEFORE_TAX, 40),
+        f(Line.TAX, -10),
+        f(Line.NET_INCOME, 30),
+        f(Line.INTANGIBLE_ASSETS, 300),
+        f(Line.PROPERTY_PLANT_EQUIPMENT, 200),
+        f(Line.TRADE_RECEIVABLES, receivables),
+        f(Line.CASH, cash),
+        f(Line.TOTAL_ASSETS, 500 + receivables + cash),
+        f(Line.TRADE_PAYABLES, payables),
+        f(Line.BORROWINGS_NON_CURRENT, 100),
+        f(Line.SHARE_CAPITAL, 10),
+        f(Line.RETAINED_EARNINGS, 390 + receivables + cash - payables),
+        f(Line.CAPEX, -40),
+        f(Line.CAPITALISED_DEVELOPMENT, -60),
+    ]
+    return build_historicals(figures, [FY26]).years[0]
+
+
+DRIVERS = {
+    DriverKey.REVENUE_GROWTH: D("0.2"),
+    DriverKey.GROSS_MARGIN: D("0.8"),
+    DriverKey.OPEX_GROWTH: D("0.1"),
+    DriverKey.INVESTMENT_TO_REVENUE: D("0.1"),
+    DriverKey.DA_TO_FIXED_ASSETS: D("0.1"),
+    DriverKey.DEBTOR_DAYS: D(73),
+    DriverKey.CREDITOR_DAYS: D(30),
+    DriverKey.TAX_RATE: D("0.25"),
+    DriverKey.FINANCE_COSTS: D(10),
+}
+
+
+def forecast(drivers=DRIVERS, year: FiscalYear | None = None, **kwargs):  # type: ignore[no-untyped-def]
+    actual = year or last_year()
+    inputs, issues = resolve_inputs(actual, drivers, **kwargs)
+    return build_forecast(actual, inputs), issues
+
+
+def test_calendar() -> None:
+    assert forecast_year_ends(FY26, 2) == [date(2027, 6, 30), date(2028, 6, 30)]
+    months = month_ends(FY26)
+    assert months[0] == date(2026, 7, 31)
+    assert months[7] == date(2027, 2, 28)
+    assert months[-1] == date(2027, 6, 30)
+    assert month_label(months[0]) == "Jul 2026"
+
+
+def test_weights_sum_to_one_and_allocation_is_exact() -> None:
+    weights = monthly_weights(D("0.5"))
+    assert abs(sum(weights) - 1) < D("1e-20")
+    assert weights == sorted(weights)  # a growing business earns more later in the year
+    parts = allocate(D("1000.01"), weights)
+    assert sum(parts) == D("1000.01")
+    split = monthly_weights(D(0), D("0.4"))
+    assert abs(sum(split[:6]) - D("0.4")) < D("1e-20")
+
+
+def test_the_three_statements_tie_every_year_and_month() -> None:
+    result, _ = forecast()
+    assert result.passed, [c for c in result.checks if not c.passed]
+    assert [y.label for y in result.years] == ["FY2027", "FY2028", "FY2029", "FY2030", "FY2031"]
+    assert len(result.months) == 12
+
+
+def test_drivers_flow_through_the_profit_and_loss() -> None:
+    result, _ = forecast()
+    fy27, fy28 = result.years[0], result.years[1]
+    assert fy27[FLine.REVENUE] == D(1200)
+    assert fy28[FLine.REVENUE] == D(1440)
+    assert fy27[FLine.COST_OF_SALES] == D(-240)
+    assert result.actual[FLine.OPERATING_COSTS] == D(-700)  # admin less the D&A inside it
+    assert fy27[FLine.OPERATING_COSTS] == D(-770)
+    assert fy27[FLine.FINANCE_COSTS] == D(-10)
+    assert abs(fy27[FLine.TAX] + D("0.25") * fy27[FLine.PROFIT_BEFORE_TAX]) < D("1e-20")
+    # Investment in the last year's mix: 40% capex, 60% capitalised development.
+    assert fy27[FLine.CAPEX] == D(-48)
+    assert fy27[FLine.CAPITALISED_DEVELOPMENT] == D(-72)
+    # Year-end working capital on the year's revenue and costs.
+    assert fy28[FLine.TRADE_RECEIVABLES] == D(73) / 365 * D(1440)
+
+
+def test_the_budget_adds_up_to_the_first_year() -> None:
+    result, _ = forecast()
+    fy27 = result.years[0]
+    for line in (FLine.REVENUE, FLine.OPERATING_COSTS, FLine.NET_INCOME, FLine.CAPEX):
+        assert sum(m[line] for m in result.months) == fy27[line]
+    assert result.months[-1][FLine.CASH] == fy27[FLine.CASH]
+    assert result.months[0][FLine.OPENING_CASH] == result.actual[FLine.CASH]
+    # The year-end receivables equal the annual convention: trailing twelve months of revenue.
+    assert abs(fy27[FLine.TRADE_RECEIVABLES] - D(73) / 365 * D(1200)) < D("1e-9")
+
+
+def test_h1_share_shapes_the_budget() -> None:
+    result, _ = forecast(h1_revenue_share=D("0.3"))
+    h1 = sum(m[FLine.REVENUE] for m in result.months[:6])
+    assert abs(h1 - D(360)) < D("1e-9")
+    assert result.passed
+
+
+def test_cash_shortfalls_draw_a_facility_and_set_the_runway() -> None:
+    burning = {**DRIVERS, DriverKey.OPEX_GROWTH: D("0.6"), DriverKey.REVENUE_GROWTH: D(0)}
+    result, _ = forecast(burning, year=last_year(cash=100))
+    assert result.passed
+    funding = result.funding
+    assert funding.first_funding_period is not None
+    assert funding.peak_funding > 0
+    assert funding.peak_funding == max(p[FLine.FUNDING_FACILITY] for p in result.years)
+    assert funding.lowest_unfunded_cash == -funding.peak_funding
+    assert funding.runway_months is not None
+    assert 0 < funding.runway_months < 60
+    assert all(p[FLine.CASH] >= 0 for p in (*result.months, *result.years))
+    assert any(i.severity is Severity.WARNING and "funding" in i.message for i in result.issues)
+
+
+def test_a_minimum_cash_buffer_brings_funding_forward() -> None:
+    burning = {**DRIVERS, DriverKey.OPEX_GROWTH: D("0.6")}
+    plain, _ = forecast(burning)
+    buffered, _ = forecast(
+        burning, overrides={(Input.MINIMUM_CASH, None): Override(D(300), "covenant", "cfo")}
+    )
+    assert buffered.funding.peak_funding == plain.funding.peak_funding + 300
+    assert buffered.funding.runway_months is not None
+    assert plain.funding.runway_months is not None
+    assert buffered.funding.runway_months < plain.funding.runway_months
+    assert all(p[FLine.CASH] >= 300 - D("1e-9") for p in buffered.years)
+
+
+def test_surpluses_repay_the_facility_and_it_carries_interest() -> None:
+    recovering = {**DRIVERS, DriverKey.REVENUE_GROWTH: D("1.0")}
+    overrides = {
+        (Input.OPEX_GROWTH, "FY2027"): Override(D("1.5"), "launch costs", "cfo"),
+        (Input.FUNDING_INTEREST_RATE, None): Override(D("0.1"), "term sheet", "cfo"),
+    }
+    result, _ = forecast(recovering, year=last_year(cash=0), overrides=overrides)
+    assert result.passed
+    drawn = [y[FLine.FUNDING_DRAWN] for y in result.years]
+    assert drawn[0] > 0
+    assert any(d < 0 for d in drawn[1:])
+    fy28 = result.years[1]
+    assert fy28[FLine.FUNDING_INTEREST] == -D("0.1") * result.years[0][FLine.FUNDING_FACILITY]
+
+
+def test_overrides_for_one_year_win_over_all_years() -> None:
+    overrides = {
+        (Input.REVENUE_GROWTH, None): Override(D("0.3"), "new contracts", "cfo"),
+        (Input.REVENUE_GROWTH, "FY2029"): Override(D("0.5"), "launch", "cfo"),
+    }
+    result, _ = forecast(overrides=overrides)
+    growth = result.inputs.values[Input.REVENUE_GROWTH]
+    assert [g.value for g in growth] == [D("0.3"), D("0.3"), D("0.5"), D("0.3"), D("0.3")]
+    assert growth[2].origin is InputOrigin.OVERRIDE
+    assert growth[2].note == "launch"
+    assert result.years[0][FLine.REVENUE] == D(1300)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({(Input.TAX_RATE, None): Override(D(2), "typo", "cfo")}, "outside"),
+        ({(Input.TAX_RATE, None): Override(D("0.2"), "  ", "cfo")}, "reason"),
+        ({(Input.TAX_RATE, "FY2040"): Override(D("0.2"), "later", "cfo")}, "outside the forecast"),
+    ],
+)
+def test_bad_overrides_are_rejected(overrides, message: str) -> None:  # type: ignore[no-untyped-def]
+    with pytest.raises(ValueError, match=message):
+        forecast(overrides=overrides)
+
+
+def test_missing_drivers_fall_back_visibly() -> None:
+    result, issues = forecast({DriverKey.REVENUE_GROWTH: D("0.1")})
+    inputs = result.inputs.values
+    assert inputs[Input.REVENUE_GROWTH][0].origin is InputOrigin.DRIVER
+    assert inputs[Input.OPEX_GROWTH][0].value == D("0.1")  # grows with revenue
+    assert inputs[Input.GROSS_MARGIN][0].value == D("0.8")  # last year's margin
+    assert inputs[Input.DEBTOR_DAYS][0].value == D("91.25")  # last year's days
+    warned = {i.message.split(":")[0] for i in issues if i.severity is Severity.WARNING}
+    assert {"opex_growth", "gross_margin", "tax_rate"} <= warned
+    assert result.passed
+
+
+def test_a_year_without_a_balance_sheet_cannot_start_a_forecast() -> None:
+    year = build_historicals(
+        [Figure(Line.REVENUE, FY26, D(100), "r"), Figure(Line.NET_INCOME, FY26, D(1), "n")],
+        [FY26],
+    ).years[0]
+    with pytest.raises(ForecastError, match="balance sheet"):
+        forecast(year=year)
+
+
+ratios = st.decimals(min_value=D("-0.5"), max_value=D(2), places=3)
+driver_sets = st.fixed_dictionaries(
+    {
+        DriverKey.REVENUE_GROWTH: ratios,
+        DriverKey.OPEX_GROWTH: ratios,
+        DriverKey.GROSS_MARGIN: st.decimals(min_value=D("-0.5"), max_value=D(1), places=3),
+        DriverKey.INVESTMENT_TO_REVENUE: st.decimals(min_value=D(0), max_value=D(3), places=3),
+        DriverKey.DA_TO_FIXED_ASSETS: st.decimals(min_value=D(0), max_value=D(1), places=3),
+        DriverKey.DEBTOR_DAYS: st.decimals(min_value=D(0), max_value=D(400), places=1),
+        DriverKey.CREDITOR_DAYS: st.decimals(min_value=D(0), max_value=D(200), places=1),
+        DriverKey.TAX_RATE: st.decimals(min_value=D("-0.5"), max_value=D("0.6"), places=3),
+    }
+)
+
+
+@settings(max_examples=60, deadline=None)
+@given(drivers=driver_sets, cash=st.integers(min_value=0, max_value=10_000))
+def test_any_drivers_give_statements_that_tie(drivers: dict[DriverKey, Decimal], cash: int) -> None:
+    result, _ = forecast(drivers, year=last_year(cash=cash))
+    assert result.passed, [c.detail for c in result.checks if not c.passed]
+    assert all(p[FLine.CASH] >= -D("1e-9") for p in (*result.months, *result.years))

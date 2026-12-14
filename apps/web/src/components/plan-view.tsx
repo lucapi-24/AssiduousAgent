@@ -11,6 +11,8 @@ import type {
   AssumptionsPayload,
   DocumentOut,
   Driver,
+  ForecastOverride,
+  ForecastPayload,
   HistoricalsPayload,
   PlanRunDetail,
   StageId,
@@ -19,13 +21,15 @@ import type {
 
 import { DriversView } from "./drivers-view";
 import { EventsFeed } from "./events-feed";
+import { ForecastView } from "./forecast-view";
 import { HistoricalsView, type HistoricalOverride } from "./historicals-view";
 import { PipelineSteps } from "./pipeline-steps";
 import { Button, Card, ErrorText, Muted, StatusBadge } from "./ui";
 import { usePoll } from "./use-poll";
 
 const WORKING = new Set(["pending", "running"]);
-type Tab = "historicals" | "assumptions";
+const TABS = ["historicals", "assumptions", "forecast"] as const;
+type Tab = (typeof TABS)[number];
 
 interface PlanData {
   run: PlanRunDetail;
@@ -70,13 +74,17 @@ export function PlanView() {
   const { run, documents, drivers } = data;
   const stage = (id: StageId) => run.stages.find((s) => s.stage === id);
   const statuses = Object.fromEntries(run.stages.map((s) => [s.stage, s.status]));
-  const shown: Tab = tab ?? (stage("assumptions") ? "assumptions" : "historicals");
+  const shown: Tab = tab ?? [...TABS].reverse().find((id) => stage(id)) ?? "historicals";
   const current = stage(shown);
 
   const overrideHistorical = (o: HistoricalOverride) =>
     act(() => postJson(`/plan-runs/${planId}/historicals/overrides`, o));
   const overrideDriver = (driver: string, value: string, reason: string) =>
     act(() => postJson(`/plan-runs/${planId}/drivers/${driver}`, { value, reason }, "PUT"));
+  const overrideForecast = (o: ForecastOverride) =>
+    act(() => postJson(`/plan-runs/${planId}/forecast/overrides`, o));
+  const rerun = (id: StageId) =>
+    act(() => postJson(`/plan-runs/${planId}/stages/${id}/rerun`, {}));
 
   return (
     <div className="flex flex-col gap-6">
@@ -95,7 +103,7 @@ export function PlanView() {
       } />
 
       <div role="tablist" className="flex gap-2">
-        {(["historicals", "assumptions"] as const).map((id) => (
+        {TABS.map((id) => (
           <button
             key={id}
             role="tab"
@@ -121,6 +129,8 @@ export function PlanView() {
           drivers={drivers}
           onOverrideHistorical={overrideHistorical}
           onOverrideDriver={overrideDriver}
+          onOverrideForecast={overrideForecast}
+          onRerun={() => rerun(current.stage)}
         />
       ) : (
         <Muted>This stage has not run yet.</Muted>
@@ -179,6 +189,8 @@ function StagePanel({
   drivers,
   onOverrideHistorical,
   onOverrideDriver,
+  onOverrideForecast,
+  onRerun,
 }: {
   stageRun: StageRun;
   planId: string;
@@ -186,6 +198,8 @@ function StagePanel({
   drivers: Driver[];
   onOverrideHistorical: (o: HistoricalOverride) => Promise<void>;
   onOverrideDriver: (driver: string, value: string, reason: string) => Promise<void>;
+  onOverrideForecast: (override: ForecastOverride) => Promise<void>;
+  onRerun: () => Promise<void>;
 }) {
   const editable = stageRun.status === "awaiting_review" || stageRun.status === "approved";
   const payload = stageRun.output?.payload;
@@ -198,10 +212,18 @@ function StagePanel({
           </span>
         }
       >
-        {stageRun.status === "stale" && (
-          <p className="mb-3 text-sm text-amber-700">
-            An earlier stage changed after this ran. Approve the earlier stage to run it again.
-          </p>
+        {(stageRun.status === "stale" || stageRun.status === "failed") && (
+          <div className="mb-3 flex flex-wrap items-center gap-3 text-sm text-amber-700">
+            <span>
+              {stageRun.status === "stale"
+                ? "An earlier stage changed after this ran."
+                : "This attempt failed."}{" "}
+              Run it again once the earlier stage is approved.
+            </span>
+            <Button variant="secondary" onClick={() => onRerun().catch(() => undefined)}>
+              Run again
+            </Button>
+          </div>
         )}
         <ErrorText error={stageRun.error} />
         {WORKING.has(stageRun.status) && <Muted>The agents are working…</Muted>}
@@ -218,6 +240,12 @@ function StagePanel({
             payload={payload as AssumptionsPayload}
             documents={documents}
             onOverride={editable ? onOverrideDriver : undefined}
+          />
+        )}
+        {payload !== undefined && stageRun.stage === "forecast" && (
+          <ForecastView
+            payload={payload as ForecastPayload}
+            onOverride={editable ? onOverrideForecast : undefined}
           />
         )}
       </Card>

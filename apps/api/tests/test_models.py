@@ -14,6 +14,7 @@ EXPECTED_TABLES = {
     "document_pages",
     "extracted_facts",
     "historical_overrides",
+    "forecast_overrides",
 }
 
 

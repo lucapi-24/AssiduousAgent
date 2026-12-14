@@ -6,7 +6,8 @@ ends in ``awaiting_review``; only a person's approval starts the next stage. An 
 a new attempt of its stage and marks every later stage stale.
 """
 
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
@@ -19,7 +20,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from agents import PIPELINE, StageName
 from agents.assumptions import AssumptionsConfig, AssumptionsResult, run_stage
 from agents.assumptions import stage_output as assumptions_output
+from agents.contracts import StageOutput
 from agents.facts import FactRecord
+from agents.forecast import DriverInput, ForecastConfig
+from agents.forecast import run_stage as run_forecast
+from agents.forecast import stage_output as forecast_output
 from agents.historicals import HistoricalsResult, build_stage
 from agents.historicals import stage_output as historicals_output
 from agents.llm import StructuredLLM
@@ -32,6 +37,7 @@ from assiduous_api.models import (
     Document,
     DocumentStatus,
     ExtractedFact,
+    ForecastOverride,
     HistoricalOverride,
     PlanRun,
     RunStatus,
@@ -41,12 +47,13 @@ from assiduous_api.models import (
 )
 from assiduous_api.services.consolidation import fact_schema
 from fin_engine import DRIVER_SPECS, DriverKey, Line, Method, Override
+from fin_engine.forecast import Input, check_input
 
 log = structlog.get_logger()
 MAX_ERROR_CHARS = 2000
 STAGE_JOB = "run_plan_stage"
 # Stages the worker can run today; later ones are added as they are implemented.
-RUNNABLE = (StageName.HISTORICALS, StageName.ASSUMPTIONS)
+RUNNABLE = (StageName.HISTORICALS, StageName.ASSUMPTIONS, StageName.FORECAST)
 ALL_YEARS = "all"  # period label of drivers that apply to every forecast year
 
 
@@ -102,6 +109,34 @@ async def historical_overrides(
         (Line(o.line), o.period_end): Override(o.value, o.reason, str(o.user_id or "unknown"))
         for o in rows
     }
+
+
+async def forecast_overrides(
+    session: AsyncSession, plan_run_id: UUID, scenario: Scenario = Scenario.BASE
+) -> dict[tuple[Input, str | None], Override]:
+    rows = await session.scalars(
+        select(ForecastOverride)
+        .where(ForecastOverride.plan_run_id == plan_run_id, ForecastOverride.scenario == scenario)
+        .order_by(ForecastOverride.created_at)
+    )
+    return {
+        (Input(o.input), o.year_label): Override(o.value, o.reason, str(o.user_id or "unknown"))
+        for o in rows
+    }
+
+
+async def approved_drivers(session: AsyncSession, run: PlanRun) -> dict[DriverKey, DriverInput]:
+    """Current drivers (overrides applied) of the approved assumptions stage."""
+    stage_run = (await latest_attempts(session, run.id)).get(StageName.ASSUMPTIONS)
+    if stage_run is None or stage_run.status is not RunStatus.APPROVED:
+        msg = "The drivers must be approved before the forecast runs"
+        raise PlanError(msg)
+    rows = await session.scalars(
+        select(Assumption).where(
+            Assumption.stage_run_id == stage_run.id, Assumption.scenario == Scenario.BASE
+        )
+    )
+    return {DriverKey(a.driver): DriverInput(a.value, a.method) for a in rows}
 
 
 # --- Run state -------------------------------------------------------------------------------
@@ -176,6 +211,66 @@ async def approve(
         run.status = RunStatus.PENDING  # waits until the stage is implemented
         return None
     return await _new_attempt(session, run, following)
+
+
+async def rerun(session: AsyncSession, run: PlanRun, stage: StageName) -> StageRun:
+    """Run a stage again: after it failed, went stale, or to retry its model calls."""
+    if stage not in RUNNABLE:
+        msg = f"{stage} cannot run yet"
+        raise PlanError(msg)
+    latest = await latest_attempts(session, run.id)
+    current = latest.get(stage)
+    if current is not None and current.status in {RunStatus.PENDING, RunStatus.RUNNING}:
+        msg = f"{stage} is already running"
+        raise PlanError(msg)
+    position = PIPELINE.index(stage)
+    previous = PIPELINE[position - 1] if position > PIPELINE.index(StageName.HISTORICALS) else None
+    if previous is not None and (
+        previous not in latest or latest[previous].status is not RunStatus.APPROVED
+    ):
+        msg = f"Approve {previous} before running {stage}"
+        raise PlanError(msg)
+    return await _new_attempt(session, run, stage)
+
+
+async def override_forecast(
+    session: AsyncSession,
+    run: PlanRun,
+    user: User,
+    *,
+    key: Input,
+    year: str | None,
+    value: Decimal,
+    reason: str,
+) -> StageRun:
+    """Record a forecast input for one year (or all) and re-run the forecast with it."""
+    latest = await latest_attempts(session, run.id)
+    assumptions = latest.get(StageName.ASSUMPTIONS)
+    if assumptions is None or assumptions.status is not RunStatus.APPROVED:
+        msg = "Approve the drivers before changing the forecast"
+        raise PlanError(msg)
+    try:
+        check_input(key, value)
+    except ValueError as exc:
+        raise PlanError(str(exc)) from exc
+    forecast = latest.get(StageName.FORECAST)
+    if year is not None and forecast is not None and forecast.output:
+        years = [c["label"] for c in forecast.output["payload"]["columns"][1:]]
+        if year not in years:
+            msg = f"{year} is not a forecast year ({', '.join(years)})"
+            raise PlanError(msg)
+    session.add(
+        ForecastOverride(
+            plan_run_id=run.id,
+            scenario=Scenario.BASE,
+            input=key.value,
+            year_label=year,
+            value=value,
+            reason=reason,
+            user_id=user.id,
+        )
+    )
+    return await _new_attempt(session, run, StageName.FORECAST)
 
 
 async def override_historical(
@@ -303,13 +398,88 @@ async def _persist_drivers(
             )
 
 
+EventFn = Callable[[str, dict[str, Any]], Awaitable[None]]
+
+
+@dataclass(frozen=True, slots=True)
+class StageConfigs:
+    assumptions: AssumptionsConfig
+    forecast: ForecastConfig
+
+
+async def _execute(
+    session: AsyncSession,
+    stage_run: StageRun,
+    run: PlanRun,
+    event: EventFn,
+    *,
+    llm: StructuredLLM,
+    configs: StageConfigs,
+) -> tuple[StageOutput, list[dict[str, Any]]]:
+    """Run one stage and return its output and checks (nothing is committed here)."""
+    records = await fact_records(session, run.company_id)
+    await event("facts_loaded", {"facts": len(records)})
+    historicals = await _build_historicals(session, run, records)
+    if stage_run.stage is StageName.HISTORICALS:
+        h = historicals.historicals
+        await event(
+            "historicals_built",
+            {
+                "years": [y.label for y in h.years],
+                "checks_passed": sum(c.passed for c in h.checks),
+                "checks_failed": sum(not c.passed for c in h.checks),
+                "issues": len(h.issues),
+            },
+        )
+        return historicals_output(historicals, records), _check_dicts(h.checks)
+
+    if stage_run.stage is StageName.ASSUMPTIONS:
+        result = await run_stage(llm, historicals, records, configs.assumptions)
+        await event(
+            "drivers_reviewed",
+            {
+                "drivers": len(result.drivers),
+                "from_documents": sum(d.method is not Method.HISTORICAL for d in result.drivers),
+                "rejected": len(result.rejected),
+                "model_calls": len(result.usage),
+            },
+        )
+        output = assumptions_output(result, records)
+        await _persist_drivers(session, stage_run, result, records)
+        return output, output.payload["checks"]
+
+    drivers = await approved_drivers(session, run)
+    overrides = await forecast_overrides(session, run.id)
+    await event("drivers_loaded", {"drivers": len(drivers), "overrides": len(overrides)})
+    forecast = await run_forecast(
+        llm, historicals, drivers, records, overrides=overrides, config=configs.forecast
+    )
+    f = forecast.forecast
+    await event(
+        "forecast_built",
+        {
+            "years": [y.label for y in f.years],
+            "budget_months": len(f.months),
+            "checks_passed": sum(c.passed for c in f.checks),
+            "checks_failed": sum(not c.passed for c in f.checks),
+            "funding_first_needed": f.funding.first_funding_period,
+            "peak_funding": str(f.funding.peak_funding.quantize(Decimal(1))),
+            "commentary_points": len(forecast.commentary),
+            "model_calls": len(forecast.usage),
+        },
+    )
+    return forecast_output(forecast, records), _check_dicts(f.checks)
+
+
 async def run_plan_stage(
     stage_run_id: UUID,
     *,
     sessionmaker: async_sessionmaker[AsyncSession],
     llm: StructuredLLM,
     config: AssumptionsConfig,
+    forecast_config: ForecastConfig | None = None,
 ) -> None:
+    configs = StageConfigs(config, forecast_config or ForecastConfig(model=config.model))
     async with sessionmaker() as session:
         stage_run = await session.get(StageRun, stage_run_id)
         if stage_run is None or stage_run.status is not RunStatus.PENDING:
@@ -329,38 +499,9 @@ async def run_plan_stage(
         run.status = RunStatus.RUNNING
         await event("started", {"attempt": stage_run.attempt})
         try:
-            records = await fact_records(session, run.company_id)
-            await event("facts_loaded", {"facts": len(records)})
-            historicals = await _build_historicals(session, run, records)
-            if stage_run.stage is StageName.HISTORICALS:
-                output = historicals_output(historicals, records)
-                checks = _check_dicts(historicals.historicals.checks)
-                h = historicals.historicals
-                await event(
-                    "historicals_built",
-                    {
-                        "years": [y.label for y in h.years],
-                        "checks_passed": sum(c.passed for c in h.checks),
-                        "checks_failed": sum(not c.passed for c in h.checks),
-                        "issues": len(h.issues),
-                    },
-                )
-            else:
-                result = await run_stage(llm, historicals, records, config)
-                await event(
-                    "drivers_reviewed",
-                    {
-                        "drivers": len(result.drivers),
-                        "from_documents": sum(
-                            d.method is not Method.HISTORICAL for d in result.drivers
-                        ),
-                        "rejected": len(result.rejected),
-                        "model_calls": len(result.usage),
-                    },
-                )
-                output = assumptions_output(result, records)
-                checks = output.payload["checks"]
-                await _persist_drivers(session, stage_run, result, records)
+            output, checks = await _execute(
+                session, stage_run, run, event, llm=llm, configs=configs
+            )
         except Exception as exc:
             await session.rollback()
             stage_run.status = RunStatus.FAILED

@@ -54,7 +54,7 @@ class HistoricalsResult:
         return self.historicals.years[-1].end
 
 
-def _tolerance(records: Sequence[FactRecord]) -> Decimal:
+def statement_tolerance(records: Sequence[FactRecord]) -> Decimal:
     """Statements printed in thousands tie to within a thousand, not to the unit."""
     scales = [SCALE_FACTOR[r.fact.scale] for r in records if r.status in USABLE_NUMBERS]
     return max(scales, default=Decimal(1))
@@ -79,7 +79,7 @@ def build_stage(
         to_figures(records),
         year_ends_back(ends[-1], years),
         overrides=overrides,
-        tolerance=_tolerance(records),
+        tolerance=statement_tolerance(records),
     )
     return HistoricalsResult(historicals, compute_kpis(historicals), _currency(records))
 

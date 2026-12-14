@@ -11,6 +11,7 @@ from arq import func
 from arq.connections import RedisSettings
 
 from agents.assumptions import AssumptionsConfig
+from agents.forecast import ForecastConfig
 from agents.ingestion import IngestionConfig
 from agents.llm import StructuredLLM
 from agents.providers import build_llm as build_provider_llm
@@ -67,6 +68,9 @@ async def run_plan_stage_job(ctx: dict[str, Any], stage_run_id: str) -> None:
         sessionmaker=get_sessionmaker(),
         llm=ctx["llm"],
         config=AssumptionsConfig.for_provider(
+            settings.llm_provider, model=settings.llm_strong_model
+        ),
+        forecast_config=ForecastConfig.for_provider(
             settings.llm_provider, model=settings.llm_strong_model
         ),
     )

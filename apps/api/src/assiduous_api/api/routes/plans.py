@@ -15,6 +15,7 @@ from assiduous_api.api.schemas import (
     DriverOverrideIn,
     DriverOverrideOut,
     EventOut,
+    ForecastOverrideIn,
     HistoricalOverrideIn,
     PlanRunDetail,
     PlanRunOut,
@@ -151,6 +152,54 @@ async def override_historical(
         value=body.value,
         reason=body.reason,
     )
+    await session.commit()
+    await _enqueue(queue, stage_run)
+    return await _detail(session, run)
+
+
+@router.post(
+    "/plan-runs/{plan_run_id}/stages/{stage}/rerun",
+    status_code=status.HTTP_202_ACCEPTED,
+    responses={409: {"description": "Running, or the previous stage is not approved"}},
+)
+async def rerun_stage(
+    run: PlanRunDep, stage: StageName, user: EditorUser, session: SessionDep, queue: QueueDep
+) -> PlanRunDetail:
+    """Run a stage again (it failed, went stale after an override, or to retry the model)."""
+    try:
+        stage_run = await planning.rerun(session, run, stage)
+    except planning.PlanError as exc:
+        raise _conflict(exc) from exc
+    await session.commit()
+    await _enqueue(queue, stage_run)
+    return await _detail(session, run)
+
+
+@router.post(
+    "/plan-runs/{plan_run_id}/forecast/overrides",
+    status_code=status.HTTP_202_ACCEPTED,
+    responses={409: {"description": "Drivers not approved, value out of range or unknown year"}},
+)
+async def override_forecast(
+    run: PlanRunDep,
+    body: ForecastOverrideIn,
+    user: EditorUser,
+    session: SessionDep,
+    queue: QueueDep,
+) -> PlanRunDetail:
+    """Set a forecast input for one year or every year; the forecast is rebuilt with it."""
+    try:
+        stage_run = await planning.override_forecast(
+            session,
+            run,
+            user,
+            key=body.input,
+            year=body.year,
+            value=body.value,
+            reason=body.reason,
+        )
+    except planning.PlanError as exc:
+        raise _conflict(exc) from exc
     await session.commit()
     await _enqueue(queue, stage_run)
     return await _detail(session, run)

@@ -11,6 +11,7 @@ from agents import StageName
 from agents.ingestion import DocumentType, Verification
 from assiduous_api.models import DocumentStatus, RunStatus
 from fin_engine import DriverKey, Line
+from fin_engine.forecast import Input
 
 
 class TokenResponse(BaseModel):
@@ -135,6 +136,17 @@ class HistoricalOverrideIn(BaseModel):
 
 
 class DriverOverrideIn(BaseModel):
+    value: Decimal = Field(allow_inf_nan=False, description="Ratios as fractions: 0.25 is 25%")
+    reason: str = Field(min_length=3, max_length=2000)
+
+
+class ForecastOverrideIn(BaseModel):
+    input: Input
+    year: str | None = Field(
+        default=None,
+        pattern=r"^FY\d{4}$",
+        description="Forecast year, e.g. FY2028; omit to apply to every year",
+    )
     value: Decimal = Field(allow_inf_nan=False, description="Ratios as fractions: 0.25 is 25%")
     reason: str = Field(min_length=3, max_length=2000)
 

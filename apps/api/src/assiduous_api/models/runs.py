@@ -25,7 +25,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from assiduous_api.db.base import Base, Timestamps, UUIDPrimaryKey
 from assiduous_api.models._types import pg_enum
-from assiduous_api.models.enums import RunStatus, StageName
+from assiduous_api.models.enums import RunStatus, Scenario, StageName
 
 
 class PlanRun(UUIDPrimaryKey, Timestamps, Base):
@@ -78,6 +78,25 @@ class HistoricalOverride(UUIDPrimaryKey, Timestamps, Base):
     plan_run_id: Mapped[UUID] = mapped_column(ForeignKey("plan_runs.id", ondelete="CASCADE"))
     line: Mapped[str] = mapped_column(String(50))  # fin_engine.Line
     period_end: Mapped[date] = mapped_column(Date)
+    value: Mapped[Decimal] = mapped_column(Numeric(24, 6))
+    reason: Mapped[str] = mapped_column(Text)
+    user_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+
+
+class ForecastOverride(UUIDPrimaryKey, Timestamps, Base):
+    """A person's value for one forecast input, for one year or (``year_label`` null) all years.
+
+    Append-only: the latest row for an input and year wins. ``scenario`` lets the scenarios
+    stage keep its own adjustments next to the base case.
+    """
+
+    __tablename__ = "forecast_overrides"
+    __table_args__ = (Index("ix_forecast_overrides_run_scenario", "plan_run_id", "scenario"),)
+
+    plan_run_id: Mapped[UUID] = mapped_column(ForeignKey("plan_runs.id", ondelete="CASCADE"))
+    scenario: Mapped[Scenario] = mapped_column(pg_enum(Scenario, "scenario"))
+    input: Mapped[str] = mapped_column(String(50))  # fin_engine.forecast.Input
+    year_label: Mapped[str | None] = mapped_column(String(20))  # "FY2028"; null = every year
     value: Mapped[Decimal] = mapped_column(Numeric(24, 6))
     reason: Mapped[str] = mapped_column(Text)
     user_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
