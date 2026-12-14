@@ -4,14 +4,13 @@ A full-stack web application where a CFO uploads a company's documents and a pip
 agents builds a 3-statement financial model, a 5-year forecast, scenarios and a short board
 report. A person reviews and can override the output of every stage before the next one runs.
 
-> **Status:** document ingestion, 3-year historicals and drivers are implemented (packages,
-> worker and API; the web UI is a placeholder). Later stages follow
-> `docs/adr/0003-agent-design.md`.
+> **Status:** document ingestion, 3-year historicals and drivers are implemented end to end
+> (packages, worker, API and web UI). Later stages follow `docs/adr/0003-agent-design.md`.
 
 ## Architecture
 
 ```
-            ┌──────────────┐   REST + SSE   ┌──────────────┐   enqueue   ┌──────────────┐
+            ┌──────────────┐   REST (BFF)   ┌──────────────┐   enqueue   ┌──────────────┐
  Browser ──►│  apps/web    │ ─────────────► │  apps/api    │ ──────────► │  worker      │
             │  Next.js     │                │  FastAPI     │   (Redis)   │  arq         │
             └──────────────┘                └──────┬───────┘             └──────┬───────┘
@@ -150,6 +149,23 @@ Every re-run is a new attempt, so earlier outputs and overrides stay in the audi
 Validated on the Senus FY2026 annual report extraction (golden test): FY2025 and FY2026 tie
 and balance (23/23 checks) with four small plugs shown for review (e.g. €99 of provisions).
 
+## Web app
+
+The Next.js app is a thin backend-for-frontend over the API:
+
+- **Session:** `/api/session` exchanges the email and password for an API token and stores it
+  in an `httpOnly`, `SameSite=Strict` cookie, so page scripts never see it. `src/proxy.ts`
+  sends visitors without a session to `/login`.
+- **API proxy:** `/api/backend/*` forwards the browser's calls to `API_URL` with the token as
+  a Bearer header. It rejects cross-origin writes and paths that try to leave `/api/v1`.
+  `API_URL` is read at runtime, so one image works in every environment.
+- **Pages:** companies → a company (upload PDFs, follow extraction per document, start a plan)
+  → a plan: the six stages with their status, the agent activity feed (polled while a stage
+  runs), the 3-year historicals (P&L, balance sheet, cash flow, KPIs, checks, plugs; click a
+  line to see its source quote and override it) and the drivers (value, method, citations,
+  "model judgement" flag, override with a reason and history). A stage is approved from the
+  banner; failed checks have to be accepted explicitly.
+
 ## Getting started
 
 Requirements: Python 3.12+, [uv](https://docs.astral.sh/uv/), Node 22+, pnpm 10, Docker,
@@ -161,6 +177,7 @@ cp .env.example .env
 
 # Everything in containers
 docker compose up --build        # web :3000, api :8000/docs
+docker compose exec api assiduous-admin create-user --org "Demo" --email you@example.com --name "You"
 
 # Or run the apps locally against containerised Postgres/Redis
 docker compose up -d db redis

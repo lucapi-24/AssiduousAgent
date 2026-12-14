@@ -14,7 +14,14 @@ from decimal import Decimal
 from typing import Any
 
 from agents.contracts import StageName, StageOutput
-from agents.facts import USABLE_NUMBERS, FactRecord, annual_year_ends, citations, to_figures
+from agents.facts import (
+    USABLE_NUMBERS,
+    FactRecord,
+    annual_year_ends,
+    citations,
+    source_index,
+    to_figures,
+)
 from docproc.numbers import SCALE_FACTOR
 from fin_engine import (
     LINE_SPECS,
@@ -84,6 +91,7 @@ def payload(result: HistoricalsResult) -> dict[str, Any]:
     h = result.historicals
     return {
         "currency": result.currency,
+        "line_order": [line.value for line in Line],
         "years": [
             {
                 "label": year.label,
@@ -137,7 +145,7 @@ def stage_output(result: HistoricalsResult, records: Sequence[FactRecord]) -> St
     warnings += [f"Check failed: {c.detail}" for c in result.historicals.checks if not c.passed]
     return StageOutput(
         stage=StageName.HISTORICALS,
-        payload=payload(result),
+        payload={**payload(result), "sources": source_index(sources, by_id)},
         citations=citations(sources, by_id),
         warnings=warnings,
     )

@@ -61,10 +61,9 @@ services:
       redis: { condition: service_healthy }
 
   web:
-    build:
-      context: .
-      dockerfile: apps/web/Dockerfile
-      args: { NEXT_PUBLIC_API_URL: "http://localhost:8000" }
+    build: { context: ., dockerfile: apps/web/Dockerfile }
+    environment:
+      API_URL: http://api:8000
     ports: ["127.0.0.1:3000:3000"]
     depends_on: [api]
 

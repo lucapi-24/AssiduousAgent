@@ -287,18 +287,20 @@ async def _persist_drivers(
         )
         session.add(assumption)
         await session.flush()
-        for source in dict.fromkeys(driver.sources):
-            record = by_id.get(source)
-            if record is not None:
-                citation = record.citation()
-                session.add(
-                    AssumptionSource(
-                        assumption_id=assumption.id,
-                        document_id=citation.document_id,
-                        page=citation.page,
-                        quote=citation.quote,
-                    )
+        # Growth rates cite the same rows for two years; store each passage once.
+        cited = {
+            (c.document_id, c.page, c.quote): c
+            for c in (by_id[s].citation() for s in driver.sources if s in by_id)
+        }
+        for citation in cited.values():
+            session.add(
+                AssumptionSource(
+                    assumption_id=assumption.id,
+                    document_id=citation.document_id,
+                    page=citation.page,
+                    quote=citation.quote,
                 )
+            )
 
 
 async def run_plan_stage(

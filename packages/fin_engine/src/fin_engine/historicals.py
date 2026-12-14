@@ -407,6 +407,11 @@ class Historicals:
         return next(y for y in self.years if y.label == label)
 
 
+def show(amount: Decimal) -> str:
+    """An amount for messages: no trailing zeros from database decimals, thousands grouped."""
+    return f"{amount.normalize():,f}" if amount != amount.to_integral() else f"{amount:,.0f}"
+
+
 def fiscal_label(end: date) -> str:
     return f"FY{end.year}"
 
@@ -514,7 +519,7 @@ class _YearSolver:
     def _resolve_default(self, line: Line) -> None:
         cands = self.pending[line]
         if len({c.amount for c in cands if not c.flipped}) > 1:
-            shown = ", ".join(str(c.amount) for c in cands if not c.flipped)
+            shown = ", ".join(show(c.amount) for c in cands if not c.flipped)
             self.issues.append(
                 Issue(
                     Severity.WARNING,
@@ -588,7 +593,7 @@ class _YearSolver:
             self.issues.append(
                 Issue(
                     Severity.WARNING if known else Severity.INFO,
-                    f"{identity.total} is {diff} more than its extracted parts; shown as "
+                    f"{identity.total} is {show(diff)} more than its extracted parts; shown as "
                     f"{identity.plug}",
                     self.label,
                     identity.plug,
@@ -599,7 +604,7 @@ class _YearSolver:
         self.issues.append(
             Issue(
                 Severity.ERROR,
-                f"{identity.name} fails by {diff}",
+                f"{identity.name} fails by {show(diff)}",
                 self.label,
                 identity.total,
             )
@@ -679,7 +684,7 @@ def build_historicals(
                 issues.append(
                     Issue(
                         Severity.WARNING,
-                        f"{line}: another source reports {f.amount} ({f.label})",
+                        f"{line}: another source reports {show(f.amount)} ({f.label})",
                         solver.label,
                         line,
                     )

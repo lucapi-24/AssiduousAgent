@@ -188,6 +188,20 @@ def citations(sources: Iterable[str], records: Mapping[str, FactRecord]) -> list
     return list(found.values())
 
 
+def source_index(sources: Iterable[str], records: Mapping[str, FactRecord]) -> dict[str, Any]:
+    """Fact id → citation and label, so a UI can show where each number came from."""
+    index: dict[str, Any] = {}
+    for source in sources:
+        record = records.get(source)
+        if record is not None and source not in index:
+            index[source] = {
+                **record.citation().model_dump(mode="json"),
+                "label": record.fact.label,
+                "verification": record.status.value,
+            }
+    return index
+
+
 # --- Ingestion reports (JSON) ----------------------------------------------------------------
 
 

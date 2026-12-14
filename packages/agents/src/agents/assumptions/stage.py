@@ -23,7 +23,7 @@ from agents.assumptions import prompts
 from agents.assumptions.config import AssumptionsConfig
 from agents.assumptions.schemas import DriverProposal, DriverReview
 from agents.contracts import StageName, StageOutput
-from agents.facts import CITABLE_QUOTES, FactRecord, citations
+from agents.facts import CITABLE_QUOTES, FactRecord, citations, source_index
 from agents.historicals import HistoricalsResult
 from agents.ingestion.schemas import FactKind
 from agents.llm import LLMUsage, StructuredLLM, TextPart
@@ -309,6 +309,7 @@ def stage_output(result: AssumptionsResult, records: Sequence[FactRecord]) -> St
         stage=StageName.ASSUMPTIONS,
         payload={
             **payload(result),
+            "sources": source_index(sources, by_id),
             "checks": [{"name": check.name, "passed": check.passed, "detail": check.detail}],
         },
         citations=citations(sources, by_id),
