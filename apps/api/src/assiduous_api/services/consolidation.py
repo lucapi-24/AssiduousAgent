@@ -14,8 +14,9 @@ from assiduous_api.models import Document, DocumentStatus, ExtractedFact
 from docproc import Scale
 
 
-def _to_sourced(row: ExtractedFact, document_type: DocumentType) -> SourcedFact:
-    schema = FactSchema(
+def fact_schema(row: ExtractedFact) -> FactSchema:
+    """The extraction schema of a stored fact, as the agents and verification use it."""
+    return FactSchema(
         kind=FactKind(row.kind),
         statement=Statement(row.statement),
         canonical_key=CanonicalKey(row.canonical_key),
@@ -29,6 +30,10 @@ def _to_sourced(row: ExtractedFact, document_type: DocumentType) -> SourcedFact:
         quote=row.quote,
         text=row.text,
     )
+
+
+def _to_sourced(row: ExtractedFact, document_type: DocumentType) -> SourcedFact:
+    schema = fact_schema(row)
     return SourcedFact(row.id, document_type, VerifiedFact(schema, row.verification, row.value))
 
 

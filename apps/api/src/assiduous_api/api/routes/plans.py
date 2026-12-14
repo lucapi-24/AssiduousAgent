@@ -1,0 +1,223 @@
+"""Plan runs: start the pipeline, follow each stage, approve it or override its output."""
+
+from collections import defaultdict
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import select
+
+from agents import PIPELINE, StageName
+from assiduous_api.api.deps import CompanyDep, CurrentUser, EditorUser, QueueDep, SessionDep
+from assiduous_api.api.schemas import (
+    ApproveRequest,
+    DriverOut,
+    DriverOverrideIn,
+    DriverOverrideOut,
+    EventOut,
+    HistoricalOverrideIn,
+    PlanRunDetail,
+    PlanRunOut,
+    SourceOut,
+    StageRunOut,
+)
+from assiduous_api.models import (
+    AgentEvent,
+    Assumption,
+    AssumptionOverride,
+    AssumptionSource,
+    Company,
+    PlanRun,
+    StageRun,
+)
+from assiduous_api.services import planning
+from fin_engine import DRIVER_SPECS, DriverKey
+
+router = APIRouter(tags=["plans"])
+
+
+async def get_plan_run(plan_run_id: UUID, user: CurrentUser, session: SessionDep) -> PlanRun:
+    run = await session.scalar(
+        select(PlanRun)
+        .join(Company)
+        .where(PlanRun.id == plan_run_id, Company.organisation_id == user.organisation_id)
+    )
+    if run is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Plan run not found")
+    return run
+
+
+PlanRunDep = Annotated[PlanRun, Depends(get_plan_run)]
+
+
+def _conflict(exc: planning.PlanError) -> HTTPException:
+    return HTTPException(status.HTTP_409_CONFLICT, str(exc))
+
+
+async def _detail(session: SessionDep, run: PlanRun) -> PlanRunDetail:
+    latest = await planning.latest_attempts(session, run.id)
+    stages = [StageRunOut.model_validate(latest[s]) for s in PIPELINE if s in latest]
+    return PlanRunDetail(**PlanRunOut.model_validate(run).model_dump(), stages=stages)
+
+
+async def _enqueue(queue: QueueDep, stage_run: StageRun | None) -> None:
+    if stage_run is not None:
+        await queue.enqueue_job(planning.STAGE_JOB, str(stage_run.id))
+
+
+@router.post(
+    "/companies/{company_id}/plan-runs",
+    status_code=status.HTTP_202_ACCEPTED,
+    responses={409: {"description": "No processed documents"}},
+)
+async def start_plan_run(
+    company: CompanyDep, user: EditorUser, session: SessionDep, queue: QueueDep
+) -> PlanRunDetail:
+    """Start a plan from the company's processed documents (runs the historicals stage)."""
+    try:
+        stage_run = await planning.start_run(session, company, user)
+    except planning.PlanError as exc:
+        raise _conflict(exc) from exc
+    await session.commit()
+    await _enqueue(queue, stage_run)
+    run = await session.get(PlanRun, stage_run.plan_run_id)
+    assert run is not None  # noqa: S101 - just created
+    return await _detail(session, run)
+
+
+@router.get("/companies/{company_id}/plan-runs")
+async def list_plan_runs(company: CompanyDep, session: SessionDep) -> list[PlanRunOut]:
+    rows = await session.scalars(
+        select(PlanRun).where(PlanRun.company_id == company.id).order_by(PlanRun.created_at.desc())
+    )
+    return [PlanRunOut.model_validate(r) for r in rows]
+
+
+@router.get("/plan-runs/{plan_run_id}")
+async def plan_run_detail(run: PlanRunDep, session: SessionDep) -> PlanRunDetail:
+    """The run and the latest attempt of each stage, with its output, checks and warnings."""
+    return await _detail(session, run)
+
+
+@router.get("/plan-runs/{plan_run_id}/stages/{stage}/events")
+async def stage_events(
+    run: PlanRunDep,
+    stage: StageName,
+    session: SessionDep,
+    after: Annotated[int, Query(ge=0, description="Return events with a larger id")] = 0,
+) -> list[EventOut]:
+    """What the agents did in every attempt of a stage; poll with ``after`` to follow live."""
+    rows = await session.scalars(
+        select(AgentEvent)
+        .join(StageRun)
+        .where(StageRun.plan_run_id == run.id, StageRun.stage == stage, AgentEvent.id > after)
+        .order_by(AgentEvent.id)
+        .limit(500)
+    )
+    return [EventOut.model_validate(e) for e in rows]
+
+
+@router.post("/plan-runs/{plan_run_id}/approve", responses={409: {"description": "Not ready"}})
+async def approve_stage(
+    run: PlanRunDep, body: ApproveRequest, user: EditorUser, session: SessionDep, queue: QueueDep
+) -> PlanRunDetail:
+    """Approve the stage under review; the next stage starts in the background."""
+    try:
+        following = await planning.approve(
+            session, run, user, accept_failed_checks=body.accept_failed_checks
+        )
+    except planning.PlanError as exc:
+        raise _conflict(exc) from exc
+    await session.commit()
+    await _enqueue(queue, following)
+    return await _detail(session, run)
+
+
+@router.post("/plan-runs/{plan_run_id}/historicals/overrides", status_code=status.HTTP_202_ACCEPTED)
+async def override_historical(
+    run: PlanRunDep,
+    body: HistoricalOverrideIn,
+    user: EditorUser,
+    session: SessionDep,
+    queue: QueueDep,
+) -> PlanRunDetail:
+    """Set one line of one year; the historicals are rebuilt and later stages become stale."""
+    stage_run = await planning.override_historical(
+        session,
+        run,
+        user,
+        line=body.line,
+        period_end=body.period_end,
+        value=body.value,
+        reason=body.reason,
+    )
+    await session.commit()
+    await _enqueue(queue, stage_run)
+    return await _detail(session, run)
+
+
+async def _drivers(session: SessionDep, run: PlanRun) -> list[DriverOut]:
+    stage_run = (await planning.latest_attempts(session, run.id)).get(StageName.ASSUMPTIONS)
+    if stage_run is None:
+        return []
+    assumptions = list(
+        await session.scalars(select(Assumption).where(Assumption.stage_run_id == stage_run.id))
+    )
+    ids = [a.id for a in assumptions]
+    sources: dict[UUID, list[AssumptionSource]] = defaultdict(list)
+    for s in await session.scalars(
+        select(AssumptionSource).where(AssumptionSource.assumption_id.in_(ids))
+    ):
+        sources[s.assumption_id].append(s)
+    overrides: dict[UUID, list[AssumptionOverride]] = defaultdict(list)
+    for o in await session.scalars(
+        select(AssumptionOverride)
+        .where(AssumptionOverride.assumption_id.in_(ids))
+        .order_by(AssumptionOverride.created_at)
+    ):
+        overrides[o.assumption_id].append(o)
+    order = {k: i for i, k in enumerate(DriverKey)}
+    out = []
+    for a in sorted(assumptions, key=lambda a: order[DriverKey(a.driver)]):
+        key = DriverKey(a.driver)
+        out.append(
+            DriverOut(
+                driver=key,
+                description=DRIVER_SPECS[key].description,
+                value=a.value,
+                unit=a.unit,
+                method=a.method,
+                baseline=a.baseline,
+                rationale=a.rationale,
+                sources=[SourceOut.model_validate(s) for s in sources[a.id]],
+                overrides=[DriverOverrideOut.model_validate(o) for o in overrides[a.id]],
+            )
+        )
+    return out
+
+
+@router.get("/plan-runs/{plan_run_id}/drivers")
+async def list_drivers(run: PlanRunDep, session: SessionDep) -> list[DriverOut]:
+    """Current driver values (overrides applied) with their citations and change history."""
+    return await _drivers(session, run)
+
+
+@router.put(
+    "/plan-runs/{plan_run_id}/drivers/{driver}",
+    responses={409: {"description": "Stage not finished or value out of range"}},
+)
+async def override_driver(
+    run: PlanRunDep,
+    driver: DriverKey,
+    body: DriverOverrideIn,
+    user: EditorUser,
+    session: SessionDep,
+) -> list[DriverOut]:
+    try:
+        await planning.override_driver(
+            session, run, user, key=driver, value=body.value, reason=body.reason
+        )
+    except planning.PlanError as exc:
+        raise _conflict(exc) from exc
+    await session.commit()
+    return await _drivers(session, run)

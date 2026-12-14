@@ -4,9 +4,9 @@ A full-stack web application where a CFO uploads a company's documents and a pip
 agents builds a 3-statement financial model, a 5-year forecast, scenarios and a short board
 report. A person reviews and can override the output of every stage before the next one runs.
 
-> **Status:** document ingestion, 3-year historicals and drivers are implemented in the
-> packages (historicals and drivers run from the CLI; API and UI wiring is next). Later stages
-> follow `docs/adr/0003-agent-design.md`.
+> **Status:** document ingestion, 3-year historicals and drivers are implemented (packages,
+> worker and API; the web UI is a placeholder). Later stages follow
+> `docs/adr/0003-agent-design.md`.
 
 ## Architecture
 
@@ -132,6 +132,20 @@ fiscal years from the verified facts of every document:
 uv run python -m agents.assumptions senus.json --no-llm       # historicals + baseline drivers
 uv run python -m agents.assumptions senus.json --out plan.json # + model review (GEMINI_API_KEY)
 ```
+
+### Plan runs (API)
+
+| Endpoint | What it does |
+| --- | --- |
+| `POST /companies/{id}/plan-runs` | Start a plan from the processed documents (queues the historicals) |
+| `GET /plan-runs/{id}` | Latest attempt of each stage: status, output, checks, warnings, citations |
+| `GET /plan-runs/{id}/stages/{stage}/events?after=` | Follow the agents live |
+| `POST /plan-runs/{id}/approve` | Approve the stage under review and queue the next; failed checks need `accept_failed_checks` |
+| `POST /plan-runs/{id}/historicals/overrides` | Set a line of a year with a reason; historicals re-run, later stages become `stale` |
+| `GET /plan-runs/{id}/drivers` | Current drivers with citations (document, page, quote) and override history |
+| `PUT /plan-runs/{id}/drivers/{key}` | Override a driver with a reason (ratios as fractions) |
+
+Every re-run is a new attempt, so earlier outputs and overrides stay in the audit trail.
 
 Validated on the Senus FY2026 annual report extraction (golden test): FY2025 and FY2026 tie
 and balance (23/23 checks) with four small plugs shown for review (e.g. €99 of provisions).

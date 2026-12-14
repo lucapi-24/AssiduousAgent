@@ -7,8 +7,10 @@ from typing import Any, ClassVar
 from uuid import UUID
 
 import structlog
+from arq import func
 from arq.connections import RedisSettings
 
+from agents.assumptions import AssumptionsConfig
 from agents.ingestion import IngestionConfig
 from agents.llm import StructuredLLM
 from agents.providers import build_llm as build_provider_llm
@@ -16,6 +18,7 @@ from assiduous_api.core.config import Settings, get_settings
 from assiduous_api.core.logging import configure_logging
 from assiduous_api.db.session import get_sessionmaker
 from assiduous_api.services.ingestion import run_ingestion
+from assiduous_api.services.planning import STAGE_JOB, run_plan_stage
 from assiduous_api.services.storage import LocalStorage
 
 log = structlog.get_logger()
@@ -57,6 +60,18 @@ async def ingest_document(
     )
 
 
+async def run_plan_stage_job(ctx: dict[str, Any], stage_run_id: str) -> None:
+    settings: Settings = ctx["settings"]
+    await run_plan_stage(
+        UUID(stage_run_id),
+        sessionmaker=get_sessionmaker(),
+        llm=ctx["llm"],
+        config=AssumptionsConfig.for_provider(
+            settings.llm_provider, model=settings.llm_strong_model
+        ),
+    )
+
+
 async def ping(ctx: dict[str, Any]) -> str:
     """Smoke-test job to verify the queue works end to end."""
     log.info("worker.ping", job_id=ctx.get("job_id"))
@@ -76,7 +91,11 @@ async def startup(ctx: dict[str, Any]) -> None:
 
 
 class WorkerSettings:
-    functions: ClassVar[list[Any]] = [ingest_document, ping]
+    functions: ClassVar[list[Any]] = [
+        ingest_document,
+        func(run_plan_stage_job, name=STAGE_JOB),
+        ping,
+    ]
     on_startup = startup
     redis_settings = RedisSettings.from_dsn(str(get_settings().redis_url))
     max_jobs = 4

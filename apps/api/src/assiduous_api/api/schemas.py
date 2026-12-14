@@ -7,8 +7,10 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from agents import StageName
 from agents.ingestion import DocumentType, Verification
-from assiduous_api.models import DocumentStatus
+from assiduous_api.models import DocumentStatus, RunStatus
+from fin_engine import DriverKey, Line
 
 
 class TokenResponse(BaseModel):
@@ -90,3 +92,74 @@ class ResolvedFact(BaseModel):
     value: Decimal
     source: FactOut
     conflicts: list[FactOut]
+
+
+# --- Plan runs -------------------------------------------------------------------------------
+
+
+class PlanRunOut(_FromOrm):
+    id: UUID
+    company_id: UUID
+    status: RunStatus
+    current_stage: StageName
+    created_at: datetime
+
+
+class StageRunOut(_FromOrm):
+    id: UUID
+    stage: StageName
+    attempt: int
+    status: RunStatus
+    output: dict[str, Any] | None
+    checks: list[dict[str, Any]] | None
+    error: str | None
+    started_at: datetime | None
+    finished_at: datetime | None
+    approved_at: datetime | None
+
+
+class PlanRunDetail(PlanRunOut):
+    stages: list[StageRunOut]
+
+
+class ApproveRequest(BaseModel):
+    # Failing checks block approval unless the reviewer explicitly accepts them.
+    accept_failed_checks: bool = False
+
+
+class HistoricalOverrideIn(BaseModel):
+    line: Line
+    period_end: date
+    value: Decimal = Field(allow_inf_nan=False)
+    reason: str = Field(min_length=3, max_length=2000)
+
+
+class DriverOverrideIn(BaseModel):
+    value: Decimal = Field(allow_inf_nan=False, description="Ratios as fractions: 0.25 is 25%")
+    reason: str = Field(min_length=3, max_length=2000)
+
+
+class SourceOut(_FromOrm):
+    document_id: UUID
+    page: int | None
+    quote: str
+
+
+class DriverOverrideOut(_FromOrm):
+    previous_value: Decimal
+    new_value: Decimal
+    reason: str
+    user_id: UUID | None
+    created_at: datetime
+
+
+class DriverOut(BaseModel):
+    driver: DriverKey
+    description: str
+    value: Decimal
+    unit: str
+    method: str
+    baseline: Decimal | None
+    rationale: str
+    sources: list[SourceOut]
+    overrides: list[DriverOverrideOut]

@@ -1,17 +1,20 @@
 """A plan run walks the pipeline; each stage execution is a StageRun awaiting human approval."""
 
-from datetime import datetime
+from datetime import date, datetime
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
 from sqlalchemy import (
     BigInteger,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     Identity,
     Index,
     Integer,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -62,6 +65,22 @@ class StageRun(UUIDPrimaryKey, Timestamps, Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     approved_by_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class HistoricalOverride(UUIDPrimaryKey, Timestamps, Base):
+    """A person's value for one line of one historical year. Append-only: the latest wins."""
+
+    __tablename__ = "historical_overrides"
+    __table_args__ = (
+        Index("ix_historical_overrides_run_line", "plan_run_id", "line", "period_end"),
+    )
+
+    plan_run_id: Mapped[UUID] = mapped_column(ForeignKey("plan_runs.id", ondelete="CASCADE"))
+    line: Mapped[str] = mapped_column(String(50))  # fin_engine.Line
+    period_end: Mapped[date] = mapped_column(Date)
+    value: Mapped[Decimal] = mapped_column(Numeric(24, 6))
+    reason: Mapped[str] = mapped_column(Text)
+    user_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
 
 
 class AgentEvent(Base):

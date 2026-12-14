@@ -13,6 +13,7 @@ EXPECTED_TABLES = {
     "assumption_overrides",
     "document_pages",
     "extracted_facts",
+    "historical_overrides",
 }
 
 

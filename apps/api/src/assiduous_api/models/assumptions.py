@@ -14,19 +14,30 @@ MONEY = Numeric(20, 6)
 
 
 class Assumption(UUIDPrimaryKey, Timestamps, Base):
+    """Current value of a driver for one attempt of the assumptions stage.
+
+    The stage output keeps what the agents proposed; this table holds what the forecast uses,
+    including people's overrides. Each attempt has its own rows, so history is kept.
+    """
+
     __tablename__ = "assumptions"
-    __table_args__ = (UniqueConstraint("plan_run_id", "scenario", "driver", "period_label"),)
+    __table_args__ = (UniqueConstraint("stage_run_id", "scenario", "driver", "period_label"),)
 
     plan_run_id: Mapped[UUID] = mapped_column(
         ForeignKey("plan_runs.id", ondelete="CASCADE"), index=True
+    )
+    stage_run_id: Mapped[UUID] = mapped_column(
+        ForeignKey("stage_runs.id", ondelete="CASCADE"), index=True
     )
     scenario: Mapped[Scenario] = mapped_column(pg_enum(Scenario, "scenario"))
     # Driver key, e.g. "revenue.customer_count", "opex.headcount", "wc.debtor_days".
     driver: Mapped[str] = mapped_column(String(100))
     period_label: Mapped[str] = mapped_column(String(20))  # "FY26", "FY27-M03"...
     value: Mapped[Decimal] = mapped_column(MONEY)
-    unit: Mapped[str] = mapped_column(String(30))  # "EUR", "%", "days", "count"
+    unit: Mapped[str] = mapped_column(String(30))  # fin_engine.Unit: ratio, days, amount, count
     rationale: Mapped[str] = mapped_column(Text)
+    method: Mapped[str] = mapped_column(String(20))  # fin_engine.Method
+    baseline: Mapped[Decimal | None] = mapped_column(MONEY)  # historical value, if changed
 
 
 class AssumptionSource(UUIDPrimaryKey, Base):

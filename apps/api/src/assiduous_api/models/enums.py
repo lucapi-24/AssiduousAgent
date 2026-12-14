@@ -28,6 +28,7 @@ class RunStatus(StrEnum):
     APPROVED = "approved"
     FAILED = "failed"
     CANCELLED = "cancelled"
+    STALE = "stale"  # an earlier stage changed after this one ran; it must run again
 
 
 class Scenario(StrEnum):
