@@ -17,8 +17,7 @@ ENV NEXT_TELEMETRY_DISABLED=1
 # sharp only serves next/image optimisation, which is off (images.unoptimized): drop it.
 RUN pnpm --filter web build \
     && rm -rf apps/web/.next/standalone/node_modules/.pnpm/sharp@* \
-              apps/web/.next/standalone/node_modules/.pnpm/@img+* \
-    && find apps/web/.next/standalone/node_modules -xtype l -delete
+              apps/web/.next/standalone/node_modules/.pnpm/@img+*
 
 FROM node:22-alpine AS runtime
 WORKDIR /app
