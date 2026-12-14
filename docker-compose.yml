@@ -12,8 +12,17 @@ x-api-env: &api-env
   GEMINI_API_KEY: ${GEMINI_API_KEY:-}
   ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
 
+# API, worker and migrations share one image: built once, stored once.
+x-api-image: &api-image
+  image: assiduous-api:local
+  build:
+    context: .
+    dockerfile: apps/api/Dockerfile
+    args: { LLM_EXTRAS: "${LLM_EXTRAS:-}" }  # "anthropic" to add the Claude SDK
+
 services:
   db:
+    restart: unless-stopped
     image: postgres:17-alpine
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-assiduous}
@@ -22,11 +31,12 @@ services:
     ports: ["127.0.0.1:5432:5432"]
     volumes: [pgdata:/var/lib/postgresql/data]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U assiduous"]
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 5s
       retries: 10
 
   redis:
+    restart: unless-stopped
     image: redis:7-alpine
     ports: ["127.0.0.1:6379:6379"]
     healthcheck:
@@ -35,15 +45,17 @@ services:
       retries: 10
 
   migrate:
-    build: { context: ., dockerfile: apps/api/Dockerfile }
+    <<: *api-image
     environment: *api-env
     working_dir: /app/apps/api
     command: ["alembic", "upgrade", "head"]
+    healthcheck: { disable: true }
     depends_on:
       db: { condition: service_healthy }
 
   api:
-    build: { context: ., dockerfile: apps/api/Dockerfile }
+    restart: unless-stopped
+    <<: *api-image
     environment: *api-env
     ports: ["127.0.0.1:8000:8000"]
     volumes: [storage:/data/storage]
@@ -52,20 +64,30 @@ services:
       redis: { condition: service_healthy }
 
   worker:
-    build: { context: ., dockerfile: apps/api/Dockerfile }
+    restart: unless-stopped
+    <<: *api-image
     environment: *api-env
     command: ["arq", "assiduous_api.worker.WorkerSettings"]
+    # arq records a heartbeat in Redis; --check reads it (the image's HTTP check is for the API).
+    healthcheck:
+      test: ["CMD", "arq", "--check", "assiduous_api.worker.WorkerSettings"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     volumes: [storage:/data/storage]
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
 
   web:
+    restart: unless-stopped
+    image: assiduous-web:local
     build: { context: ., dockerfile: apps/web/Dockerfile }
     environment:
       API_URL: http://api:8000
     ports: ["127.0.0.1:3000:3000"]
-    depends_on: [api]
+    depends_on:
+      api: { condition: service_healthy }
 
 volumes:
   pgdata:

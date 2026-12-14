@@ -12,3 +12,13 @@
 .env.*
 storage
 docs
+
+# Local data and tooling that never belongs in an image (also keeps the build context small)
+samples
+**/.cache
+**/tests
+**/*.tgz
+senus*.json
+.pre-commit-config.yaml
+.vscode
+.idea

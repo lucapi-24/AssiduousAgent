@@ -22,7 +22,6 @@ name = "agents"
 version = "0.1.0"
 source = { editable = "packages/agents" }
 dependencies = [
-    { name = "anthropic" },
     { name = "docproc" },
     { name = "fin-engine" },
     { name = "google-genai" },
@@ -30,15 +29,21 @@ dependencies = [
     { name = "pydantic" },
 ]
 
+[package.optional-dependencies]
+anthropic = [
+    { name = "anthropic" },
+]
+
 [package.metadata]
 requires-dist = [
-    { name = "anthropic", specifier = ">=2.19" },
+    { name = "anthropic", marker = "extra == 'anthropic'", specifier = ">=2.19" },
     { name = "docproc", editable = "packages/docproc" },
     { name = "fin-engine", editable = "packages/fin_engine" },
     { name = "google-genai", specifier = ">=2.8" },
     { name = "httpx", specifier = ">=0.28" },
     { name = "pydantic", specifier = ">=2.10" },
 ]
+provides-extras = ["anthropic"]
 
 [[package]]
 name = "alembic"
@@ -179,6 +184,7 @@ source = { virtual = "." }
 
 [package.dev-dependencies]
 dev = [
+    { name = "anthropic" },
     { name = "httpx" },
     { name = "hypothesis" },
     { name = "mypy" },
@@ -193,6 +199,7 @@ dev = [
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "anthropic", specifier = ">=2.19" },
     { name = "httpx", specifier = ">=0.28" },
     { name = "hypothesis", specifier = ">=6.120" },
     { name = "mypy", specifier = ">=1.13" },
@@ -224,9 +231,15 @@ dependencies = [
     { name = "uvicorn", extra = ["standard"] },
 ]
 
+[package.optional-dependencies]
+anthropic = [
+    { name = "agents", extra = ["anthropic"] },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "agents", editable = "packages/agents" },
+    { name = "agents", extras = ["anthropic"], marker = "extra == 'anthropic'", editable = "packages/agents" },
     { name = "alembic", specifier = ">=1.14" },
     { name = "arq", specifier = ">=0.26" },
     { name = "fastapi", specifier = ">=0.115" },
@@ -241,6 +254,7 @@ requires-dist = [
     { name = "structlog", specifier = ">=24.4" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.32" },
 ]
+provides-extras = ["anthropic"]
 
 [[package]]
 name = "ast-serialize"

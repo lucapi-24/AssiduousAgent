@@ -101,3 +101,4 @@ class WorkerSettings:
     max_jobs = 4
     job_timeout = 30 * 60  # OCR and extraction of long documents take minutes
     max_tries = 1  # failures are recorded on the document; a person decides to re-run
+    health_check_interval = 60  # heartbeat in Redis, read by `arq --check` (container health)

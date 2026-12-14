@@ -1,4 +1,5 @@
 import asyncio
+import sys
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -6,9 +7,10 @@ import pytest
 from google.genai import errors, types
 from pydantic import BaseModel
 
+from agents.anthropic_llm import AnthropicLLM
 from agents.gemini import GeminiLLM
 from agents.ingestion import IngestionConfig
-from agents.llm import AnthropicLLM, ImagePart, LLMError, TextPart
+from agents.llm import ImagePart, LLMError, TextPart
 from agents.providers import build_llm
 
 
@@ -79,6 +81,12 @@ async def test_gemini_rejects_truncated_or_invalid_output() -> None:
 def test_build_llm_by_provider() -> None:
     assert isinstance(build_llm("gemini", "key"), GeminiLLM)
     assert isinstance(build_llm("anthropic", "key"), AnthropicLLM)
+
+
+def test_build_llm_explains_a_missing_optional_sdk(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "anthropic", None)  # as if the extra were not installed
+    with pytest.raises(RuntimeError, match=r"agents\[anthropic\]"):
+        build_llm("anthropic", "key")
 
 
 def test_ingestion_config_per_provider() -> None:

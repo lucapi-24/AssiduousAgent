@@ -72,8 +72,10 @@ The provider is configuration, not code (`LLM_PROVIDER`). Agents depend only on 
 | Provider | Models (fast / strong) | Key |
 | --- | --- | --- |
 | `gemini` (default) | `gemini-3.8-flash` / `gemini-3.8-flash` | `GEMINI_API_KEY`, free from Google AI Studio |
-| `anthropic` | `claude-haiku-5-5` / `claude-opus-5-5` | `ANTHROPIC_API_KEY` |
+| `anthropic` | `claude-haiku-5-5` / `claude-opus-5-5` | `ANTHROPIC_API_KEY` (needs the `anthropic` extra) |
 
+The Claude SDK is an optional extra so the default image does not carry it: build with
+`LLM_EXTRAS=anthropic docker compose up --build` (or `uv sync --extra anthropic`) to use it.
 Override models with `LLM_FAST_MODEL` / `LLM_STRONG_MODEL`. Free-tier quotas are per project and
 return 429 when exceeded; the Gemini client backs off and retries (each retry is logged, each call
 has a 180 s timeout). When the model is out of capacity (503) retries alternate with
@@ -188,6 +190,21 @@ uv run assiduous-api             # http://localhost:8000/docs
 uv run arq assiduous_api.worker.WorkerSettings
 pnpm install && pnpm web:dev     # http://localhost:3000
 ```
+
+### Docker images
+
+- **API, worker and migrations share one image** (`assiduous-api:local`), built once. It is
+  multi-stage: uv resolves dependencies in a builder (cached until `uv.lock` changes) and the
+  runtime gets only the virtualenv with precompiled bytecode, Tesseract and the Alembic
+  scripts, on `python:3.13-slim`.
+- **Web** is Next.js `standalone` output on `node:22-alpine`: no pnpm, no dev dependencies,
+  no source, and no `sharp` (image optimisation is off).
+- Both run as a non-root user and their code is owned by root, so a compromised process cannot
+  change it. Only the upload volume and the Next.js cache are writable.
+- Health checks: HTTP for the API and web, `arq --check` (Redis heartbeat) for the worker; the
+  web starts once the API is healthy, and services restart unless stopped.
+- `.dockerignore` keeps local data (`samples/`, `.cache/`, `storage/`, `.env`) and tests out of
+  the build context. CI builds both images with layer caching and reports their size.
 
 ## Quality
 

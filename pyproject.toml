@@ -24,6 +24,7 @@ dev = [
   "hypothesis>=6.120",
   "httpx>=0.28",
   "pre-commit>=4.0",
+  "anthropic>=2.19",  # optional provider SDK, so its code is type-checked and tested
 ]
 
 [tool.ruff]

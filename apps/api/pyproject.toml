@@ -20,6 +20,10 @@ dependencies = [
   "agents",
 ]
 
+[project.optional-dependencies]
+# Claude as LLM provider; the Docker image adds it with --build-arg LLM_EXTRAS=anthropic.
+anthropic = ["agents[anthropic]"]
+
 [project.scripts]
 assiduous-api = "assiduous_api.main:run"
 assiduous-admin = "assiduous_api.cli:main"

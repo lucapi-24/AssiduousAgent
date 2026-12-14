@@ -10,6 +10,8 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   // Self-contained server bundle for a small Docker image.
   output: "standalone",
+  // No raster images to optimise: the Docker image leaves out sharp (~20 MB of native code).
+  images: { unoptimized: true },
   poweredByHeader: false,
   cacheComponents: true,
   partialPrefetching: true,

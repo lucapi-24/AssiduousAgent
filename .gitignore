@@ -42,3 +42,4 @@ senusdocuments/
 
 # Local caches (OCR and model answers of the ingestion CLI)
 .cache/
+dump.rdb

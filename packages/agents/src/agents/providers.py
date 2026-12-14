@@ -40,8 +40,12 @@ def build_llm(
         from agents.gemini import GeminiLLM  # noqa: PLC0415
 
         return GeminiLLM(api_key=api_key, fallback_model=fallback_model or GEMINI_FALLBACK_MODEL)
-    from anthropic import AsyncAnthropic  # noqa: PLC0415
+    try:
+        from anthropic import AsyncAnthropic  # noqa: PLC0415
 
-    from agents.llm import AnthropicLLM  # noqa: PLC0415
+        from agents.anthropic_llm import AnthropicLLM  # noqa: PLC0415
+    except ImportError as exc:
+        msg = "LLM_PROVIDER=anthropic needs the optional extra: install agents[anthropic]"
+        raise RuntimeError(msg) from exc
 
     return AnthropicLLM(AsyncAnthropic(api_key=api_key) if api_key else None)

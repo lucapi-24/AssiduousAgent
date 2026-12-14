@@ -90,8 +90,12 @@ jobs:
           context: .
           file: apps/${{ matrix.app }}/Dockerfile
           push: false
+          load: true
+          tags: assiduous-${{ matrix.app }}:ci
           cache-from: type=gha,scope=${{ matrix.app }}
           cache-to: type=gha,mode=max,scope=${{ matrix.app }}
+      - name: Image size
+        run: docker image ls assiduous-${{ matrix.app }}:ci --format '{{.Repository}} {{.Size}}' >> "$GITHUB_STEP_SUMMARY"
 
   security:
     name: Security scans
