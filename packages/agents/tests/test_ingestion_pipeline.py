@@ -41,7 +41,9 @@ def classification(*, relevant: bool = True) -> DocumentClassification:
     )
 
 
-def fact(key: CanonicalKey, label: str, value: str, period: str = "2026-06-30") -> ExtractedFact:
+def fact(
+    key: CanonicalKey, label: str, value: str | None, period: str = "2026-06-30"
+) -> ExtractedFact:
     return ExtractedFact(
         kind=FactKind.LINE_ITEM,
         statement=Statement.INCOME_STATEMENT,
@@ -91,6 +93,7 @@ async def test_scanned_statement_is_extracted_and_verified(scanned_pnl: bytes) -
             # True value from the image; the first OCR pass reads "646 450", another pass agrees.
             fact(CanonicalKey.GROSS_PROFIT, "Gross profit", "648450", period="2025-06-30"),
             fact(CanonicalKey.NET_INCOME, "Invented profit", "123456"),  # not on the page
+            fact(CanonicalKey.EXCEPTIONAL_ITEMS, "Exceptional items", None),  # "-" cell
         ]
     )
     llm = FakeLLM().queue(classification(), triage, extraction)
@@ -118,6 +121,7 @@ async def test_scanned_statement_is_extracted_and_verified(scanned_pnl: bytes) -
     assert statuses[("Cost of sales", "2026-06-30")] is Verification.VERIFIED_OCR
     assert statuses[("Gross profit", "2025-06-30")] is Verification.VERIFIED_OCR
     assert statuses[("Invented profit", "2026-06-30")] is Verification.NEEDS_REVIEW_SCAN
+    assert ("Exceptional items", "2026-06-30") not in statuses  # empty cells are dropped
 
     # The scanned page is sent to the extraction model as an image as well as OCR text.
     extract_call = llm.calls[-1]

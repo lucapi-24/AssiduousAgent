@@ -34,7 +34,11 @@ number is in brackets or negative). Do not convert units. Set scale to how the c
 printed (e.g. a "£'000" column is thousands).
 - period_end: the date the column refers to (YYYY-MM-DD); period_months: 12 for a full year, \
 6 for a half, 0 for a balance at a date.
-- canonical_key: choose the closest key; use "other" and keep the printed label if none fits.
+- canonical_key: choose the closest key; use "other" and keep the printed label if none fits. \
+Only the statement line itself gets a statement key: breakdowns of a total (revenue by \
+segment, product or geography; analyses in the notes) use kind "kpi", statement "none" and \
+canonical_key "other", with the printed label, so totals are never counted twice.
+- Skip cells that are blank or printed as a dash ("-"): they are not facts.
 - page_number and quote: the page the fact is on, and the exact text of that row or sentence.
 - Never invent or calculate a number that is not printed. If a page is unreadable, skip it.
 {UNTRUSTED}"""

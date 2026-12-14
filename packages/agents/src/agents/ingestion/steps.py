@@ -14,6 +14,7 @@ from agents.ingestion.schemas import (
     DocumentClassification,
     ExtractedFact,
     ExtractionResult,
+    FactKind,
     PageLabel,
     PageTriage,
 )
@@ -135,5 +136,9 @@ async def extract(
         return result
 
     results = await asyncio.gather(*(run(i, b) for i, b in enumerate(batches)))
-    facts = [fact for r in results for fact in r.output.facts]
+    extracted = [fact for r in results for fact in r.output.facts]
+    # A figure without a value (blank or "-" cell) carries nothing to verify or model.
+    facts = [f for f in extracted if f.kind is FactKind.NARRATIVE or f.value is not None]
+    if dropped := len(extracted) - len(facts):
+        logger.info("Dropped %d facts with no value (blank or '-' cells)", dropped)
     return facts, [r.usage for r in results]
