@@ -19,9 +19,9 @@ export async function POST(request: NextRequest) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email, password }),
     cache: "no-store",
-  });
-  if (!response.ok) {
-    const status = response.status === 401 ? 401 : 502;
+  }).catch(() => null);
+  if (!response?.ok) {
+    const status = response?.status === 401 ? 401 : 502;
     const detail = status === 401 ? "Invalid e-mail or password" : "Login service unavailable";
     return NextResponse.json({ detail }, { status });
   }

@@ -37,7 +37,10 @@ async function forward(request: NextRequest, ctx: RouteContext<"/api/backend/[..
     // Streams the upload instead of buffering it (needed for request bodies in Node fetch).
     ...(hasBody ? { duplex: "half" } : {}),
     cache: "no-store",
-  } as RequestInit);
+  } as RequestInit).catch(() => null);
+  if (!upstream) {
+    return NextResponse.json({ detail: "The API is not reachable" }, { status: 502 });
+  }
 
   if (upstream.status === 401) store.delete(SESSION_COOKIE);
   const responseHeaders = new Headers();

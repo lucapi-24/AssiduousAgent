@@ -25,7 +25,10 @@ FROM python:3.13-slim AS runtime
 RUN apt-get update \
     && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng \
     && rm -rf /var/lib/apt/lists/*
-RUN groupadd --system app && useradd --system --gid app --home /app app
+RUN groupadd --system app && useradd --system --gid app --home /app app \
+    && mkdir -p /data/storage && chown app:app /data/storage
+# A new named volume mounted at /data/storage copies this ownership, so the non-root user can
+# write uploads (otherwise Docker creates the mount point as root).
 WORKDIR /app
 COPY --from=builder --chown=app:app /app/.venv /app/.venv
 COPY --chown=app:app apps/api/alembic apps/api/alembic
