@@ -27,6 +27,7 @@ from agents.facts import CITABLE_QUOTES, FactRecord, citations
 from agents.historicals import HistoricalsResult
 from agents.ingestion.schemas import FactKind
 from agents.llm import LLMUsage, StructuredLLM, TextPart
+from docproc import Scale, find_amount
 from fin_engine import (
     DRIVER_SPECS,
     CheckResult,
@@ -120,6 +121,18 @@ def _render(
 # --- Validation ------------------------------------------------------------------------------
 
 
+def _printed_in(value: Decimal, key: DriverKey, cited: Sequence[FactRecord]) -> bool:
+    """True if the proposed number (as a percent for ratios) is printed in a cited fact."""
+    shown = value * HUNDRED if DRIVER_SPECS[key].unit is Unit.RATIO else value
+    for r in cited:
+        if r.amount is not None and abs(r.amount) == abs(shown):
+            return True
+        text = " ".join(t for t in (r.fact.quote, r.fact.text, r.fact.value) if t)
+        if find_amount(shown, text, Scale.UNITS) or find_amount(shown, text, r.fact.scale):
+            return True
+    return False
+
+
 def _parse_value(proposal: DriverProposal) -> Decimal:
     value = Decimal(proposal.value.replace(",", "").replace("%", "").strip())
     if DRIVER_SPECS[proposal.driver].unit is Unit.RATIO:
@@ -143,16 +156,26 @@ def _apply_proposal(
         value = _parse_value(proposal)
     except InvalidOperation:
         return f"{name}: value {proposal.value!r} is not a number"
-    sources = [str(facts[i].id) for i in proposal.fact_ids]
+    cited = [facts[i] for i in proposal.fact_ids]
+    sources = [str(r.id) for r in cited]
+    method = Method.DOCUMENT if _printed_in(value, proposal.driver, cited) else Method.JUDGEMENT
     current = drivers.get(proposal.driver) or Driver(
-        key=proposal.driver, value=value, method=Method.DOCUMENT, rationale="", sources=()
+        key=proposal.driver, value=value, method=method, rationale="", sources=()
     )
     try:
-        updated = apply_document_value(current, value, proposal.rationale, sources)
+        updated = apply_document_value(current, value, proposal.rationale, sources, method=method)
     except ValueError as exc:
         return f"{name}: {exc}"
     if proposal.driver not in drivers:  # new driver: there is no historical baseline
         updated = replace(updated, baseline=None)
+    if method is Method.JUDGEMENT:
+        updated = replace(
+            updated,
+            warnings=(
+                "Model judgement: the cited documents support the reasoning but do not state "
+                "this number; review it",
+            ),
+        )
     drivers[proposal.driver] = updated
     return None
 

@@ -17,9 +17,13 @@ Also propose drivers that are missing from the table (e.g. customer count) when 
 them. Do not repeat a driver whose computed value is fine.
 
 Rules:
-- Every proposal and every risk cites at least one evidence id from the list. Never invent ids \
-or numbers, and never use outside knowledge about the company.
+- Every proposal and every risk cites at least one evidence id from the list. Never invent ids, \
+and never use outside knowledge about the company.
 - Values are for a typical forecast year, in the unit shown in the table (percent for ratios).
+- Prefer numbers stated in the evidence. A number you reason out yourself is allowed \
+only when the evidence shows the computed value is unrepresentative; it is shown to the \
+CFO as your judgement, to be reviewed. Never replace a ratio with one from a year whose \
+base was much smaller (e.g. a depreciation rate on a far smaller asset base).
 - Keep rationales short and specific: name the fact and why it applies.
 - List the main risks to the plan (at most 6) with their evidence.
 

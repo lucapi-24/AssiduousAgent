@@ -45,7 +45,8 @@ class Unit(StrEnum):
 
 class Method(StrEnum):
     HISTORICAL = "historical"  # computed from the historical statements
-    DOCUMENT = "document"  # taken from guidance or targets in a document
+    DOCUMENT = "document"  # the value is printed in the cited documents (guidance, targets)
+    JUDGEMENT = "judgement"  # proposed by a model from cited context; the number is not printed
     OVERRIDE = "override"  # typed by a person
 
 
@@ -234,9 +235,21 @@ def _volatile(now: Decimal, before: Decimal) -> bool:
 
 
 def apply_document_value(
-    driver: Driver, value: Decimal, rationale: str, sources: Sequence[str]
+    driver: Driver,
+    value: Decimal,
+    rationale: str,
+    sources: Sequence[str],
+    *,
+    method: Method = Method.DOCUMENT,
 ) -> Driver:
-    """Replace a value with one supported by a document; the baseline is kept."""
+    """Replace a value with one backed by cited documents; the baseline is kept.
+
+    ``Method.JUDGEMENT`` marks a value reasoned from the sources (e.g. "the latest year includes
+    a one-off") whose number does not itself appear in them, so a person knows to check it.
+    """
+    if method not in {Method.DOCUMENT, Method.JUDGEMENT}:
+        msg = f"{method} is not a document-backed method"
+        raise ValueError(msg)
     if not sources:
         msg = "A document-based driver must cite at least one source"
         raise ValueError(msg)
@@ -246,7 +259,7 @@ def apply_document_value(
     return replace(
         driver,
         value=value,
-        method=Method.DOCUMENT,
+        method=method,
         rationale=rationale,
         sources=tuple(dict.fromkeys(sources)),
         baseline=driver.baseline if driver.baseline is not None else driver.value,

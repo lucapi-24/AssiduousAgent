@@ -1,3 +1,5 @@
+import dataclasses
+import uuid
 from decimal import Decimal
 from pathlib import Path
 
@@ -8,6 +10,7 @@ from agents.assumptions.schemas import DriverProposal, DriverReview, RiskNote
 from agents.assumptions.stage import evidence, stage_output
 from agents.facts import FactRecord, load_report
 from agents.historicals import HistoricalsResult, build_stage
+from agents.ingestion.schemas import FactKind
 from agents.testing import FakeLLM
 from fin_engine import DriverKey, Method, Override
 
@@ -60,7 +63,8 @@ async def test_valid_proposals_are_applied_with_citations(
     drivers = {d.key: d for d in result.drivers}
     capex = drivers[DriverKey.INVESTMENT_TO_REVENUE]
     assert capex.value == Decimal("0.05")  # percent converted to a ratio
-    assert capex.method is Method.DOCUMENT
+    assert capex.method is Method.JUDGEMENT  # 5 % is not printed in the cited fact
+    assert any("judgement" in w for w in capex.warnings)
     assert capex.baseline is not None
     assert capex.baseline > 2
     assert capex.sources == (str(evidence(records, CONFIG.max_evidence)[fid].id),)
@@ -129,3 +133,29 @@ def test_evidence_only_has_citable_narrative_and_kpis(records: list[FactRecord])
     facts = evidence(records, 2)
     assert list(facts) == ["F1", "F2"]
     assert all(r.fact.kind.value in {"narrative", "kpi"} for r in facts.values())
+
+
+async def test_value_printed_in_the_cited_fact_counts_as_document(
+    records: list[FactRecord], historicals: HistoricalsResult
+) -> None:
+    target = records[0].fact.model_copy(
+        update={
+            "kind": FactKind.NARRATIVE,
+            "quote": "Senus 2030 targets revenue CAGR of 50%+",
+            "text": "Revenue CAGR target of 50% to 2030",
+        }
+    )
+    record = dataclasses.replace(records[0], id=uuid.uuid4(), fact=target)
+    with_target = [record, *records]
+    fid = next(k for k, r in evidence(with_target, CONFIG.max_evidence).items() if r is record)
+    review = DriverReview(
+        proposals=[
+            DriverProposal(
+                driver=DriverKey.REVENUE_GROWTH, value="50", rationale="2030", fact_ids=[fid]
+            )
+        ],
+        risks=[],
+    )
+    result = await run_stage(FakeLLM().queue(review), historicals, with_target, CONFIG)
+    growth = next(d for d in result.drivers if d.key is DriverKey.REVENUE_GROWTH)
+    assert (growth.value, growth.method, growth.warnings) == (Decimal("0.5"), Method.DOCUMENT, ())
