@@ -55,7 +55,8 @@ async def _run(pdf: bytes, args: argparse.Namespace) -> dict[str, Any]:
         elapsed = time.monotonic() - started
         print(f"[{elapsed:6.1f}s] [{kind}] {json.dumps(payload, default=str)[:300]}")
 
-    llm: StructuredLLM = build_llm(provider, None)  # each SDK reads its key from the environment
+    # Each SDK reads its key from the environment.
+    llm: StructuredLLM = build_llm(provider, None, fallback_model=args.fallback_model)
     pages = None
     pages_path = CACHE_DIR / "pages" / f"{hashlib.sha256(pdf).hexdigest()}.json"
     if not args.no_cache:
@@ -65,7 +66,11 @@ async def _run(pdf: bytes, args: argparse.Namespace) -> dict[str, Any]:
             print(f"Using cached OCR from {pages_path}")
 
     config = IngestionConfig.for_provider(
-        provider, max_concurrency=args.concurrency, extract_effort=args.effort
+        provider,
+        fast_model=args.fast_model,
+        strong_model=args.strong_model,
+        max_concurrency=args.concurrency,
+        extract_effort=args.effort,
     )
     result = await ingest_document(pdf, llm, config, show, force_relevant=args.force, pages=pages)
     if not args.no_cache:
@@ -95,6 +100,9 @@ def main() -> None:
     parser.add_argument(
         "--effort", choices=["low", "medium", "high"], help="Reasoning effort for extraction"
     )
+    parser.add_argument("--fast-model", help="Model for classification and page triage")
+    parser.add_argument("--strong-model", help="Model for extraction")
+    parser.add_argument("--fallback-model", help="Gemini model used when the main one is busy")
     parser.add_argument("--no-cache", action="store_true", help="Ignore and do not write .cache/")
     parser.add_argument("-v", "--verbose", action="store_true", help="Log HTTP requests too")
     args = parser.parse_args()
@@ -104,7 +112,7 @@ def main() -> None:
         datefmt="%H:%M:%S",
     )
     if not args.verbose:
-        for noisy in ("httpx", "google_genai", "pdfminer"):
+        for noisy in ("httpx", "httpx2", "google_genai", "pdfminer"):
             logging.getLogger(noisy).setLevel(logging.WARNING)
     report = asyncio.run(_run(args.pdf.read_bytes(), args))
     print(f"Done in {report['seconds']}s: {len(report['facts'])} facts")

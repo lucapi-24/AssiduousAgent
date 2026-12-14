@@ -112,7 +112,7 @@ async def test_gemini_retries_busy_model_and_logs_it(
 
     assert result.output.pages == 31
     assert generate.await_count == 2
-    assert "HTTP 503 UNAVAILABLE, retry 1/3" in caplog.text
+    assert "HTTP 503 UNAVAILABLE, retry 1/5 with gemini-3.8-flash" in caplog.text
 
 
 async def test_gemini_honours_retry_delay_and_gives_up(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -179,3 +179,47 @@ async def test_gemini_max_tokens_reports_thinking() -> None:
             max_tokens=500,
             effort="low",
         )
+
+
+async def test_gemini_falls_back_to_another_model_when_busy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sleep = AsyncMock()
+    monkeypatch.setattr("agents.gemini.asyncio.sleep", sleep)
+    busy = errors.ServerError(503, {"error": {"code": 503, "status": "UNAVAILABLE"}})
+    client, generate = _client(_response("{}"))
+    generate.side_effect = [busy, _response('{"company": "Senus PLC", "pages": 31}')]
+
+    result = await GeminiLLM(client, fallback_model="gemini-lite").parse(
+        model="gemini-3.8-flash",
+        system="Classify.",
+        content=[TextPart("page")],
+        output_type=Answer,
+        max_tokens=500,
+        effort="low",
+    )
+
+    assert [c.kwargs["model"] for c in generate.await_args_list] == [
+        "gemini-3.8-flash",
+        "gemini-lite",
+    ]
+    assert result.usage.model == "gemini-lite"  # usage names the model that answered
+    sleep.assert_awaited_once_with(1.0)
+
+
+async def test_gemini_quota_errors_do_not_switch_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("agents.gemini.asyncio.sleep", AsyncMock())
+    quota = errors.ClientError(429, {"error": {"code": 429, "status": "RESOURCE_EXHAUSTED"}})
+    client, generate = _client(_response("{}"))
+    generate.side_effect = [quota, _response('{"company": "Senus PLC", "pages": 31}')]
+
+    await GeminiLLM(client, fallback_model="gemini-lite").parse(
+        model="gemini-3.8-flash",
+        system="Classify.",
+        content=[TextPart("page")],
+        output_type=Answer,
+        max_tokens=500,
+        effort="low",
+    )
+
+    assert [c.kwargs["model"] for c in generate.await_args_list] == ["gemini-3.8-flash"] * 2

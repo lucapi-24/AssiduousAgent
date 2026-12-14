@@ -28,12 +28,18 @@ DEFAULT_CONCURRENCY: dict[Provider, int] = {"gemini": 3, "anthropic": 4}
 DEFAULT_EXTRACT_EFFORT: dict[Provider, Effort] = {"gemini": "low", "anthropic": "medium"}
 
 
-def build_llm(provider: Provider, api_key: str | None) -> StructuredLLM:
+# Answers when the default Gemini model is out of capacity (503), a common free-tier failure.
+GEMINI_FALLBACK_MODEL = "gemini-3.1-flash-lite"
+
+
+def build_llm(
+    provider: Provider, api_key: str | None, *, fallback_model: str | None = None
+) -> StructuredLLM:
     """Imports are local so a deployment only needs the SDK of the provider it uses."""
     if provider == "gemini":
         from agents.gemini import GeminiLLM  # noqa: PLC0415
 
-        return GeminiLLM(api_key=api_key)
+        return GeminiLLM(api_key=api_key, fallback_model=fallback_model or GEMINI_FALLBACK_MODEL)
     from anthropic import AsyncAnthropic  # noqa: PLC0415
 
     from agents.llm import AnthropicLLM  # noqa: PLC0415

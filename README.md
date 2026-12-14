@@ -76,7 +76,9 @@ The provider is configuration, not code (`LLM_PROVIDER`). Agents depend only on 
 
 Override models with `LLM_FAST_MODEL` / `LLM_STRONG_MODEL`. Free-tier quotas are per project and
 return 429 when exceeded; the Gemini client backs off and retries (each retry is logged, each call
-has a 180 s timeout), and extraction runs at most three calls in parallel. On the free tier Google may use prompts to improve its products, which is
+has a 180 s timeout). When the model is out of capacity (503) retries alternate with
+`gemini-3.1-flash-lite` (`--fallback-model`), and extraction runs at most three calls in
+parallel. On the free tier Google may use prompts to improve its products, which is
 acceptable for public filings but not for confidential documents.
 
 Try it on a PDF without the web app:

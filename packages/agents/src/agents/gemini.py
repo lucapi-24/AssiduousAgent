@@ -27,8 +27,9 @@ DEFAULT_TIMEOUT_S = 180.0
 _STALL_GRACE_S = 10.0  # extra wait on top of the HTTP timeout before cancelling the call
 # Free-tier quotas answer 429 and busy models 503; back off and retry instead of failing the
 # document. Retries are ours (not the SDK's) so every one is logged with its reason.
+_QUOTA_STATUS = 429  # our own per-minute/day quota, not Google's capacity
 _RETRY_STATUS = {408, 429, 500, 502, 503, 504}
-DEFAULT_ATTEMPTS = 4
+DEFAULT_ATTEMPTS = 6
 _INITIAL_DELAY_S = 4.0
 _MAX_DELAY_S = 60.0
 _BAD_FINISH = {
@@ -67,20 +68,35 @@ class GeminiLLM:
         api_key: str | None = None,
         timeout_s: float = DEFAULT_TIMEOUT_S,
         attempts: int = DEFAULT_ATTEMPTS,
+        fallback_model: str | None = None,
     ) -> None:
+        """``fallback_model`` answers when the requested model is busy (503) or stalls.
+
+        Google's free tier often runs out of capacity for its newest model while smaller ones
+        still answer; retries alternate between both. Usage reports the model that answered.
+        """
         self._client = client or genai.Client(
             api_key=api_key, http_options=types.HttpOptions(timeout=int(timeout_s * 1000))
         )
         self._timeout_s = timeout_s
         self._attempts = attempts
+        self._fallback = fallback_model
 
-    async def _generate(self, model: str, contents: Any, config: Any) -> Any:
+    def _model_for(self, model: str, attempt: int, busy: bool) -> str:
+        if busy and self._fallback and self._fallback != model and attempt % 2 == 1:
+            return self._fallback
+        return model
+
+    async def _generate(self, requested: str, contents: Any, config: Any) -> tuple[Any, str]:
+        busy = False  # capacity problem (503/timeout) seen: alternate with the fallback model
+        model = requested
         for attempt in range(self._attempts):
+            model = self._model_for(requested, attempt, busy)
             started = time.monotonic()
             delay = min(_INITIAL_DELAY_S * 2.0**attempt, _MAX_DELAY_S)
             try:
                 # Belt and braces: the HTTP timeout does not cover every stall of the stream.
-                return await asyncio.wait_for(
+                response = await asyncio.wait_for(
                     self._client.aio.models.generate_content(
                         model=model, contents=contents, config=config
                     ),
@@ -91,17 +107,24 @@ class GeminiLLM:
                     raise
                 reason = f"HTTP {exc.code} {exc.status or ''}".strip()
                 delay = _retry_delay(exc, attempt)
+                busy = busy or exc.code != _QUOTA_STATUS
             except (TimeoutError, httpx.TimeoutException, httpx.TransportError) as exc:
                 reason = f"{type(exc).__name__} after {time.monotonic() - started:.0f}s"
+                busy = True
+            else:
+                return response, model
+            if busy and self._model_for(requested, attempt + 1, busy) != model:
+                delay = 1.0  # a different model has its own capacity: no need to wait
             if attempt == self._attempts - 1:
                 msg = f"{model} failed after {self._attempts} attempts ({reason})"
                 raise LLMError(msg)
             logger.warning(
-                "%s: %s, retry %d/%d in %.0fs",
+                "%s: %s, retry %d/%d with %s in %.0fs",
                 model,
                 reason,
                 attempt + 1,
                 self._attempts - 1,
+                self._model_for(requested, attempt + 1, busy),
                 delay,
             )
             await asyncio.sleep(delay)
@@ -126,7 +149,7 @@ class GeminiLLM:
         )
         contents: Any = [types.Content(role="user", parts=[_to_part(p) for p in content])]
         started = time.monotonic()
-        response = await self._generate(model, contents, config)
+        response, model = await self._generate(model, contents, config)
         elapsed = time.monotonic() - started
         candidate = response.candidates[0] if response.candidates else None
         if candidate is None:
