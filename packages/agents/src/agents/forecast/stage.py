@@ -186,9 +186,15 @@ def metrics(result: ForecastResult) -> dict[str, Metric]:
             found.append(Metric(f"revenue growth {tag}", growth - 1, Unit.RATIO))
         if (margin := _ratio(period[FLine.EBITDA], period[FLine.REVENUE])) is not None:
             found.append(Metric(f"EBITDA margin {tag}", margin, Unit.RATIO))
+        found.append(
+            Metric(
+                f"operating costs (cash, excl. cost of sales) {tag}",
+                -period[FLine.OPERATING_COSTS],
+                Unit.AMOUNT,
+            )
+        )
         for line in (
             FLine.EBITDA,
-            FLine.OPERATING_COSTS,
             FLine.NET_INCOME,
             FLine.FREE_CASH_FLOW,
             FLine.CASH,
@@ -198,13 +204,20 @@ def metrics(result: ForecastResult) -> dict[str, Metric]:
     funding = f.funding
     found.append(Metric("peak funding need", funding.peak_funding, Unit.AMOUNT))
     if funding.runway_months is not None:
-        found.append(Metric("cash runway in months", funding.runway_months, Unit.COUNT, 1))
+        found.append(
+            Metric(
+                "months until cash would run out without funding",
+                funding.runway_months,
+                Unit.COUNT,
+                1,
+            )
+        )
     for key in Input:
         values = f.inputs.values[key]
         distinct = {v.value for v in values}
         for year, value in zip(f.inputs.years, values, strict=True):
             scope = "all years" if len(distinct) == 1 else year
-            name = f"input {key.value} {scope} ({value.origin.value})"
+            name = f"input {key.value.replace('_', ' ')} {scope} ({value.origin.value})"
             found.append(Metric(name, value.value, INPUT_SPECS[key].unit))
             if len(distinct) == 1:
                 break
@@ -218,16 +231,54 @@ def _render(result: ForecastResult, table: Mapping[str, Metric], errors: Sequenc
         f"{{{mid}}} {m.name} = {format_value(m.value, m.unit, result.currency, m.decimals)}"
         for mid, m in table.items()
     ]
-    lines += ["", "## Facts without numbers"]
-    first = f.funding.first_funding_period
-    lines.append(f"- Cash first runs short in: {first or 'never within the forecast'}")
+    lines += ["", "## Facts computed by code (state these as given; do not infer others)"]
+    lines += [f"- {fact}" for fact in facts(f)]
     for key, driver in result.drivers.items():
-        lines.append(f"- Driver {key.value} was set by: {driver.method}")
+        lines.append(f"- Input {key.value.replace('_', ' ')} was set by: {driver.method}")
     lines += [f"- Note: {note}" for note in result.notes]
     if errors:
         lines += ["", "## Problems with your previous answer (fix or drop these points)"]
         lines += [f"- {e}" for e in errors]
     return "\n".join(lines)
+
+
+def _first(periods: Sequence[ForecastPeriod], test: Any) -> str:
+    return next((p.label for p in periods if test(p)), "never within the forecast")
+
+
+def facts(f: Forecast) -> list[str]:
+    """Plain statements the commentary may rely on, so the model does not have to infer them."""
+    years = list(f.years)
+    funding = f.funding
+    minimum = f.inputs.values[Input.MINIMUM_CASH][0]
+    out = [
+        "EBITDA first positive in: " + _first(years, lambda p: p[FLine.EBITDA] > 0),
+        "Net income first positive in: " + _first(years, lambda p: p[FLine.NET_INCOME] > 0),
+        "Free cash flow first positive in: " + _first(years, lambda p: p[FLine.FREE_CASH_FLOW] > 0),
+        "Revenue grows faster than operating costs in: "
+        + (
+            ", ".join(
+                p.label
+                for prior, p in zip([f.actual, *years], years, strict=False)
+                if p[FLine.REVENUE] * prior[FLine.OPERATING_COSTS]
+                < prior[FLine.REVENUE] * p[FLine.OPERATING_COSTS]  # costs are negative
+            )
+            or "no year"
+        ),
+        "Minimum cash is a buffer the plan keeps by drawing funding (set by "
+        f"{minimum.origin.value}); cash sitting at that level is the policy, not an outcome",
+        "The funding facility is a modelling device that sizes the funding need; it is not a "
+        "committed loan, and the need could be met by debt or equity",
+        "Cash falls below the minimum in: "
+        + (funding.first_funding_period or "never within the forecast"),
+        "Cash would run out without new funding in: "
+        + (funding.cash_out_period or "never within the forecast"),
+        "Operating costs are cash costs excluding cost of sales and depreciation; they are shown "
+        "as positive amounts",
+    ]
+    if f.inputs.h1_revenue_share is not None:
+        out.append("The budget follows last year's split of revenue between H1 and H2")
+    return out
 
 
 def _show(metric: Metric, currency: str | None) -> str:
@@ -391,6 +442,7 @@ def payload(result: ForecastResult) -> dict[str, Any]:
             "peak_funding": amount(funding.peak_funding),
             "peak_funding_period": funding.peak_funding_period,
             "first_funding_period": funding.first_funding_period,
+            "cash_out_period": funding.cash_out_period,
             "runway_months": None
             if funding.runway_months is None
             else str(funding.runway_months.quantize(Decimal("0.1"))),

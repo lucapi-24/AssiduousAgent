@@ -195,6 +195,7 @@ export interface FundingSummary {
   peak_funding: string;
   peak_funding_period: string | null;
   first_funding_period: string | null;
+  cash_out_period?: string | null; // absent in forecasts stored before it was added
   runway_months: string | null;
 }
 

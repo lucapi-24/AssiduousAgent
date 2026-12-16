@@ -9,6 +9,7 @@ from agents.forecast import DriverInput, ForecastConfig, run_stage, stage_output
 from agents.forecast.schemas import Commentary, CommentaryPoint
 from agents.forecast.stage import (
     Metric,
+    facts,
     format_value,
     h1_revenue_share,
     metrics,
@@ -66,6 +67,27 @@ async def test_senus_forecast_ties_and_needs_funding(
     assert growth["driver_method"] == "historical"
     assert {v["origin"] for v in growth["values"]} == {"driver"}
     assert any("funding" in w for w in out.warnings)
+
+
+async def test_commentary_gets_timing_from_code_not_from_the_model(
+    records: list[FactRecord],
+    historicals: HistoricalsResult,
+    drivers: dict[DriverKey, DriverInput],
+) -> None:
+    overrides = {(Input.REVENUE_GROWTH, None): Override(Decimal("0.5"), "2030 target", "cfo")}
+    result = await run_stage(None, historicals, drivers, records, overrides=overrides)
+    f = result.forecast
+    stated = facts(f)
+    assert "EBITDA first positive in: FY2031" in stated
+    assert f"Cash would run out without new funding in: {f.funding.cash_out_period}" in stated
+    assert any(s.startswith("Minimum cash is a buffer") for s in stated)
+    # The runway counts to zero cash, not to the buffer, which already exceeds opening cash.
+    assert f.funding.runway_months is not None
+    assert f.funding.runway_months > 1
+    names = [m.name for m in metrics(result).values()]
+    assert "operating costs (cash, excl. cost of sales) FY2031" in names
+    costs = next(m for m in metrics(result).values() if m.name.startswith("operating costs"))
+    assert costs.value > 0
 
 
 async def test_overrides_reach_the_forecast(

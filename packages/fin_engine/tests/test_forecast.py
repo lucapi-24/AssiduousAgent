@@ -160,7 +160,7 @@ def test_cash_shortfalls_draw_a_facility_and_set_the_runway() -> None:
     assert any(i.severity is Severity.WARNING and "funding" in i.message for i in result.issues)
 
 
-def test_a_minimum_cash_buffer_brings_funding_forward() -> None:
+def test_a_minimum_cash_buffer_brings_funding_forward_not_the_runway() -> None:
     burning = {**DRIVERS, DriverKey.OPEX_GROWTH: D("0.6")}
     free = {(Input.FUNDING_INTEREST_RATE, None): Override(D(0), "isolate the buffer", "cfo")}
     no_buffer = {**free, (Input.MINIMUM_CASH, None): Override(D(0), "no buffer", "cfo")}
@@ -170,9 +170,11 @@ def test_a_minimum_cash_buffer_brings_funding_forward() -> None:
         overrides={**free, (Input.MINIMUM_CASH, None): Override(D(300), "covenant", "cfo")},
     )
     assert buffered.funding.peak_funding == plain.funding.peak_funding + 300
-    assert buffered.funding.runway_months is not None
-    assert plain.funding.runway_months is not None
-    assert buffered.funding.runway_months < plain.funding.runway_months
+    # The buffer draws funding earlier; the runway (until cash would reach zero) is the same.
+    assert buffered.funding.first_funding_period == "Jun 2027"
+    assert plain.funding.first_funding_period == "FY2028"
+    assert buffered.funding.runway_months == plain.funding.runway_months
+    assert plain.funding.cash_out_period == "FY2028"
     assert all(p[FLine.CASH] >= 300 - D("1e-9") for p in buffered.years)
 
 

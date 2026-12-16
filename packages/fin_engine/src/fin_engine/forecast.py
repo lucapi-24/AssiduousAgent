@@ -299,8 +299,9 @@ class FundingSummary:
     lowest_unfunded_cash_period: str
     peak_funding: Decimal  # largest facility balance
     peak_funding_period: str | None
-    first_funding_period: str | None  # first period that draws the facility
-    runway_months: Decimal | None  # months until first draw; None when never drawn
+    first_funding_period: str | None  # first period that draws the facility (cash < minimum)
+    runway_months: Decimal | None  # months until cash would reach zero; None when it never does
+    cash_out_period: str | None = None  # the period in which cash would reach zero
 
 
 @dataclass(frozen=True, slots=True)
@@ -836,13 +837,18 @@ def build_forecast(
             if not c.passed
         ),
     ]
-    funding = funding_summary(months, years[1:], inputs)
+    funding = funding_summary(months, years[1:], actual[FLine.CASH])
     if funding.first_funding_period is not None:
+        out = (
+            f"; it would run out in {funding.cash_out_period}"
+            if funding.cash_out_period and funding.cash_out_period != funding.first_funding_period
+            else ""
+        )
         issues.append(
             Issue(
                 Severity.WARNING,
-                f"Cash runs short in {funding.first_funding_period}: the plan needs up to "
-                f"{funding.peak_funding:,.0f} of funding",
+                f"Cash falls below the minimum in {funding.first_funding_period}{out}: the plan "
+                f"needs up to {funding.peak_funding:,.0f} of funding",
             )
         )
     return Forecast(
@@ -918,21 +924,16 @@ def _checks(
     return checks
 
 
-def _share_before_shortfall(opening: Decimal, before_funding: Decimal, floor: Decimal) -> Decimal:
-    """Share of a period that passes before cash reaches ``floor``, at an even burn."""
-    burn = opening - before_funding
-    if burn <= 0:
-        return ONE
-    return max(ZERO, min(ONE, (opening - floor) / burn))
-
-
 def funding_summary(
-    months: Sequence[ForecastPeriod], later_years: Sequence[ForecastPeriod], inputs: ForecastInputs
+    months: Sequence[ForecastPeriod],
+    later_years: Sequence[ForecastPeriod],
+    opening_cash: Decimal,
 ) -> FundingSummary:
     """Runway and funding need over the budget months and the annual years after them.
 
-    Runway counts the months until the facility is first drawn, assuming an even burn within
-    the period that draws it (monthly in the budget year, yearly after it).
+    The facility is sized to keep the minimum cash; the runway is how long the cash would last
+    without it: months until the unfunded balance reaches zero, at an even burn within the
+    period that crosses (monthly in the budget year, yearly after it).
     """
     periods = [*months, *later_years]
     unfunded = [p[FLine.CASH] - p[FLine.FUNDING_FACILITY] for p in periods]
@@ -940,15 +941,14 @@ def funding_summary(
     peak = max(periods, key=lambda p: p[FLine.FUNDING_FACILITY])
     first = next((i for i, p in enumerate(periods) if p[FLine.FUNDING_DRAWN] > 0), None)
     runway: Decimal | None = None
-    if first is not None:
-        period = periods[first]
-        opening = periods[first - 1][FLine.CASH] if first else period[FLine.OPENING_CASH]
-        is_month = first < len(months)
-        year = 0 if is_month else first - len(months) + 1
-        share = _share_before_shortfall(
-            opening, period[FLine.CASH_BEFORE_FUNDING], inputs.at(Input.MINIMUM_CASH, year)
-        )
-        runway = Decimal(first) + share if is_month else Decimal(MONTHS * year) + MONTHS * share
+    out = next((i for i, cash in enumerate(unfunded) if cash < 0), None)
+    if out is not None:
+        start = unfunded[out - 1] if out else opening_cash
+        share = max(ZERO, min(ONE, start / (start - unfunded[out]))) if start > 0 else ZERO
+        if out < len(months):
+            runway = Decimal(out) + share
+        else:
+            runway = Decimal(MONTHS * (out - len(months) + 1)) + MONTHS * share
     return FundingSummary(
         lowest_unfunded_cash=unfunded[low],
         lowest_unfunded_cash_period=periods[low].label,
@@ -956,6 +956,7 @@ def funding_summary(
         peak_funding_period=peak.label if peak[FLine.FUNDING_FACILITY] > 0 else None,
         first_funding_period=periods[first].label if first is not None else None,
         runway_months=runway,
+        cash_out_period=periods[out].label if out is not None else None,
     )
 
 

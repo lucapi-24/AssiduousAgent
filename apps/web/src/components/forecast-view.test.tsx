@@ -77,7 +77,8 @@ const payload: ForecastPayload = {
     lowest_unfunded_cash_period: "FY2028",
     peak_funding: "545623.4",
     peak_funding_period: "FY2028",
-    first_funding_period: "Jan 2027",
+    first_funding_period: "Dec 2026",
+    cash_out_period: "Jan 2027",
     runway_months: "6.1",
   },
   checks: [{ name: "balance_sheet_balances", passed: true, detail: "FY2027" }],
@@ -93,7 +94,7 @@ describe("ForecastView", () => {
     render(<ForecastView payload={payload} />);
     expect(screen.getByText("EUR 545,623")).toBeInTheDocument();
     expect(screen.getByText("6.1 months")).toBeInTheDocument();
-    expect(screen.getByText("cash runs short in Jan 2027")).toBeInTheDocument();
+    expect(screen.getByText("cash runs out in Jan 2027")).toBeInTheDocument();
     expect(screen.getByText("Revenue reaches €1.44m in FY2028.")).toBeInTheDocument();
     expect(screen.getByText("model judgement")).toBeInTheDocument();
     expect(screen.getAllByText("default")).toHaveLength(2);

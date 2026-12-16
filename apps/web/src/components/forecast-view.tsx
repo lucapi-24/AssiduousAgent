@@ -172,9 +172,11 @@ function Summary({ payload }: { payload: ForecastPayload }) {
             : formatKpi("runway_months", funding.runway_months)
         }
         note={
-          funding.first_funding_period
-            ? `cash runs short in ${funding.first_funding_period}`
-            : undefined
+          funding.cash_out_period
+            ? `cash runs out in ${funding.cash_out_period}`
+            : funding.first_funding_period
+              ? `below the minimum in ${funding.first_funding_period}`
+              : undefined
         }
       />
     </div>
