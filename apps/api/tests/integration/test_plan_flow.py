@@ -1,12 +1,14 @@
 """Plan run end to end: historicals → approval → drivers → overrides, on the Senus extraction."""
 
 import json
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 import httpx
 import pytest
+from pptx import Presentation
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from agents.assumptions import AssumptionsConfig
@@ -177,6 +179,7 @@ async def test_plan_run_from_historicals_to_overridden_drivers(
 
     await _forecast(client, sessionmaker, headers, queue, run_id)
     await _scenarios(client, sessionmaker, headers, queue, run_id)
+    await _report(client, sessionmaker, headers, queue, run_id)
     await _override_historicals(client, sessionmaker, headers, queue, run_id)
 
 
@@ -320,6 +323,65 @@ async def _scenarios(
     assert rebased.status_code == 202
     assert _stage(rebased.json(), "scenarios")["status"] == "stale"
     await _run_queued(queue, sessionmaker)
+
+
+async def _report(
+    client: httpx.AsyncClient,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    headers: dict[str, str],
+    queue: FakeQueue,
+    run_id: str,
+) -> None:
+    """Approved scenarios → board deck → a person rewrites the headline → download → approve."""
+    missing = await client.get(f"/plan-runs/{run_id}/report/download", headers=headers)
+    assert missing.status_code == 409
+    approved = await client.post(f"/plan-runs/{run_id}/approve", json={}, headers=headers)
+    assert approved.json()["current_stage"] == "scenarios"
+    await _run_queued(queue, sessionmaker)
+    approved = await client.post(f"/plan-runs/{run_id}/approve", json={}, headers=headers)
+    assert approved.json()["current_stage"] == "report"
+    await _run_queued(queue, sessionmaker)  # no scripted narrative: the code writes it
+    detail = (await client.get(f"/plan-runs/{run_id}", headers=headers)).json()
+    report = _stage(detail, "report")
+    assert report["status"] == "awaiting_review", report["error"]
+    assert [c["name"] for c in report["checks"]] == [
+        "deck_under_five_slides",
+        "plan_checks_pass",
+        "drivers_cited",
+    ]
+    payload = report["output"]["payload"]
+    assert len(payload["deck"]["slides"]) == 4
+    assert payload["deck"]["company"] == "Senus PLC"
+    assert any(w.startswith("Narrative unavailable") for w in report["output"]["warnings"])
+    sources = payload["deck"]["slides"][3]["table"]["rows"][0]["cells"][2]
+    assert sources.startswith("senus-ar-fy2026.pdf, p. ")
+
+    download = await client.get(f"/plan-runs/{run_id}/report/download", headers=headers)
+    assert download.status_code == 200
+    assert download.headers["content-type"].startswith("application/vnd.openxmlformats")
+    assert 'filename="senus-plc-board-report-' in download.headers["content-disposition"]
+    assert len(Presentation(BytesIO(download.content)).slides) == 4
+
+    empty = await client.put(f"/plan-runs/{run_id}/report/narrative", json={}, headers=headers)
+    assert empty.status_code == 422
+    edited = await client.put(
+        f"/plan-runs/{run_id}/report/narrative",
+        json={"headline": "Raise before the summer.", "risks": ["Hiring slips."]},
+        headers=headers,
+    )
+    assert edited.status_code == 200
+    report = _stage(edited.json(), "report")
+    assert report["attempt"] == 2
+    assert report["status"] == "awaiting_review"
+    narrative = report["output"]["payload"]["narrative"]
+    assert narrative["origins"]["headline"] == "edited"
+    assert narrative["risks"] == ["Hiring slips."]
+    assert narrative["summary"] == payload["narrative"]["summary"]
+    assert (
+        report["output"]["payload"]["deck"]["slides"][0]["takeaway"] == "Raise before the summer."
+    )
+    done = await client.post(f"/plan-runs/{run_id}/approve", json={}, headers=headers)
+    assert done.json()["status"] == "approved"
 
 
 async def _override_historicals(

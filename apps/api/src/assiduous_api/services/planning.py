@@ -28,6 +28,13 @@ from agents.forecast import stage_output as forecast_output
 from agents.historicals import HistoricalsResult, build_stage
 from agents.historicals import stage_output as historicals_output
 from agents.llm import StructuredLLM
+from agents.report import ApprovedPlan, ReportConfig, narrative_from_payload
+from agents.report import PlanError as ReportPlanError
+from agents.report import build as build_report
+from agents.report import edit as edit_narrative
+from agents.report import run_stage as run_report
+from agents.report import stage_output as report_output
+from agents.report.stage import Section
 from agents.scenarios import run_stage as run_scenarios
 from agents.scenarios import stage_output as scenarios_output
 from assiduous_api.models import (
@@ -61,6 +68,7 @@ RUNNABLE = (
     StageName.ASSUMPTIONS,
     StageName.FORECAST,
     StageName.SCENARIOS,
+    StageName.REPORT,
 )
 ALL_YEARS = "all"  # period label of drivers that apply to every forecast year
 
@@ -155,6 +163,31 @@ async def approved_drivers(session: AsyncSession, run: PlanRun) -> dict[DriverKe
         )
     )
     return {DriverKey(a.driver): DriverInput(a.value, a.method) for a in rows}
+
+
+async def approved_plan(session: AsyncSession, run: PlanRun) -> ApprovedPlan:
+    """The approved outputs the board report is built from."""
+    latest = await latest_attempts(session, run.id)
+    outputs: dict[StageName, dict[str, Any]] = {}
+    for stage in (StageName.HISTORICALS, StageName.ASSUMPTIONS, StageName.SCENARIOS):
+        attempt = latest.get(stage)
+        if attempt is None or attempt.status is not RunStatus.APPROVED or not attempt.output:
+            msg = f"Approve the {stage.value} before building the report"
+            raise PlanError(msg)
+        outputs[stage] = attempt.output["payload"]
+    company = await session.get(Company, run.company_id)
+    assert company is not None  # noqa: S101 - foreign key
+    documents = await session.execute(
+        select(Document.id, Document.filename).where(Document.company_id == run.company_id)
+    )
+    return ApprovedPlan(
+        company=company.name,
+        historicals=outputs[StageName.HISTORICALS],
+        assumptions=outputs[StageName.ASSUMPTIONS],
+        scenarios=outputs[StageName.SCENARIOS],
+        prepared_on=datetime.now(UTC).date(),
+        documents={str(i): name for i, name in documents.all()},
+    )
 
 
 # --- Run state -------------------------------------------------------------------------------
@@ -302,6 +335,51 @@ async def override_forecast(
     return await _new_attempt(session, run, stage)
 
 
+async def edit_report(
+    session: AsyncSession,
+    run: PlanRun,
+    user: User,
+    changes: dict[Section, str | list[str]],
+) -> StageRun:
+    """A person's rewrite of the report's words: a new attempt, ready for review at once.
+
+    The slides are rebuilt from the approved plan with the edited narrative; numbers cannot be
+    edited here (they change through the overrides of earlier stages).
+    """
+    current = (await latest_attempts(session, run.id)).get(StageName.REPORT)
+    if current is None or current.status not in {
+        RunStatus.AWAITING_REVIEW,
+        RunStatus.APPROVED,
+    }:
+        msg = "The report can be edited once it has been built"
+        raise PlanError(msg)
+    assert current.output is not None  # noqa: S101 - set when awaiting review
+    plan = await approved_plan(session, run)
+    try:
+        result = build_report(plan)
+    except ReportPlanError as exc:
+        raise PlanError(str(exc)) from exc
+    result.narrative, result.origins = narrative_from_payload(current.output["payload"])
+    edit_narrative(result, changes, user.full_name or user.email)
+    output = report_output(result)
+    attempt = await _new_attempt(session, run, StageName.REPORT)
+    now = datetime.now(UTC)
+    attempt.output = output.model_dump(mode="json")
+    attempt.checks = output.payload["checks"]
+    attempt.status = RunStatus.AWAITING_REVIEW
+    attempt.started_at = attempt.finished_at = now
+    run.status = RunStatus.AWAITING_REVIEW
+    await session.flush()
+    session.add(
+        AgentEvent(
+            stage_run_id=attempt.id,
+            type="narrative_edited",
+            payload={"sections": sorted(changes), "attempt": attempt.attempt},
+        )
+    )
+    return attempt
+
+
 async def override_historical(
     session: AsyncSession,
     run: PlanRun,
@@ -434,6 +512,7 @@ EventFn = Callable[[str, dict[str, Any]], Awaitable[None]]
 class StageConfigs:
     assumptions: AssumptionsConfig
     forecast: ForecastConfig
+    report: ReportConfig
 
 
 async def _execute(
@@ -446,6 +525,8 @@ async def _execute(
     configs: StageConfigs,
 ) -> tuple[StageOutput, list[dict[str, Any]]]:
     """Run one stage and return its output and checks (nothing is committed here)."""
+    if stage_run.stage is StageName.REPORT:
+        return await _report(session, run, event, llm=llm, config=configs.report)
     records = await fact_records(session, run.company_id)
     await event("facts_loaded", {"facts": len(records)})
     historicals = await _build_historicals(session, run, records)
@@ -554,6 +635,26 @@ async def _scenarios(
     return output, output.payload["checks"]
 
 
+async def _report(
+    session: AsyncSession, run: PlanRun, event: EventFn, *, llm: StructuredLLM, config: ReportConfig
+) -> tuple[StageOutput, list[dict[str, Any]]]:
+    plan = await approved_plan(session, run)
+    await event("plan_loaded", {"company": plan.company, "documents": len(plan.documents)})
+    result = await run_report(llm, plan, config)
+    deck = result.deck
+    await event(
+        "report_built",
+        {
+            "slides": len(deck.slides),
+            "narrative": dict(result.origins),
+            "dropped_points": len(result.rejected),
+            "model_calls": len(result.usage),
+        },
+    )
+    output = report_output(result)
+    return output, output.payload["checks"]
+
+
 async def run_plan_stage(
     stage_run_id: UUID,
     *,
@@ -561,8 +662,13 @@ async def run_plan_stage(
     llm: StructuredLLM,
     config: AssumptionsConfig,
     forecast_config: ForecastConfig | None = None,
+    report_config: ReportConfig | None = None,
 ) -> None:
-    configs = StageConfigs(config, forecast_config or ForecastConfig(model=config.model))
+    configs = StageConfigs(
+        config,
+        forecast_config or ForecastConfig(model=config.model),
+        report_config or ReportConfig(model=config.model),
+    )
     async with sessionmaker() as session:
         stage_run = await session.get(StageRun, stage_run_id)
         if stage_run is None or stage_run.status is not RunStatus.PENDING:

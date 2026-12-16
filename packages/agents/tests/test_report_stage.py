@@ -1,0 +1,203 @@
+import asyncio
+import json
+from datetime import date
+from decimal import Decimal
+from io import BytesIO
+from pathlib import Path
+from typing import Any
+
+import pytest
+from pptx import Presentation
+
+from agents.assumptions import AssumptionsConfig
+from agents.assumptions import run_stage as run_assumptions
+from agents.assumptions import stage_output as assumptions_output
+from agents.facts import FactRecord, load_report
+from agents.forecast import DriverInput
+from agents.forecast.schemas import CommentaryPoint
+from agents.historicals import build_stage
+from agents.historicals import stage_output as historicals_output
+from agents.report import (
+    ApprovedPlan,
+    Deck,
+    PlanError,
+    ReportConfig,
+    build,
+    edit,
+    narrative_from_payload,
+    render,
+    run_stage,
+    stage_output,
+)
+from agents.report.schemas import ReportNarrative
+from agents.report.stage import metrics
+from agents.scenarios import run_stage as run_scenarios
+from agents.scenarios import stage_output as scenarios_output
+from agents.testing import FakeLLM
+
+REPORT = Path(__file__).parent / "fixtures" / "senus_annual_report_fy2026.json"
+CONFIG = ReportConfig(model="test-model")
+
+
+@pytest.fixture(scope="module")
+def records() -> list[FactRecord]:
+    return load_report(REPORT)
+
+
+@pytest.fixture(scope="module")
+def plan(records: list[FactRecord]) -> ApprovedPlan:
+    historicals = build_stage(records)
+    assumptions = asyncio.run(run_assumptions(None, historicals, records, AssumptionsConfig()))
+    drivers = {d.key: DriverInput(d.value, d.method.value) for d in assumptions.drivers}
+    scenarios = asyncio.run(run_scenarios(None, historicals, drivers, records))
+
+    def stored(payload: dict[str, Any]) -> dict[str, Any]:
+        result: dict[str, Any] = json.loads(json.dumps(payload))  # as kept in the database
+        return result
+
+    document = str(records[0].document_id)
+    return ApprovedPlan(
+        company="Senus PLC",
+        historicals=stored(historicals_output(historicals, records).payload),
+        assumptions=stored(assumptions_output(assumptions, records).payload),
+        scenarios=stored(scenarios_output(scenarios, records).payload),
+        prepared_on=date(2026, 12, 16),
+        documents={document: "Annual Report FY2026"},
+    )
+
+
+def _texts(deck: Deck) -> str:
+    return json.dumps(deck.model_dump(mode="json"), ensure_ascii=False)
+
+
+def test_deck_has_four_slides_built_from_the_approved_figures(plan: ApprovedPlan) -> None:
+    result = build(plan)
+    deck = result.deck
+    assert len(deck.slides) == 4
+    assert [s.title for s in deck.slides][1:] == [
+        "Historicals and five-year forecast",
+        "Scenarios",
+        "Runway and funding",
+    ]
+    base = next(s for s in plan.scenarios["scenarios"] if s["name"] == "base")
+    last = base["forecast"]["columns"][-1]
+    revenue = Decimal(last["values"]["revenue"])
+    # Tile shows the approved base-case revenue of the last forecast year.
+    tile = deck.slides[0].tiles[0]
+    assert tile.label == f"Revenue {last['label']}"
+    assert tile.value == f"€{revenue / 1_000_000:,.2f}m"
+    # The plan table runs from the historical years to the last forecast year.
+    table = deck.slides[1].table
+    assert table is not None
+    assert table.columns[1:3] == ["FY2025 A", "FY2026 A"]
+    assert table.columns[3] == "FY2027 B"
+    assert table.columns[-1] == f"{last['label']} F"
+    assert table.rows[0].cells[-1] == f"{revenue / 1000:,.0f}"
+    # Three cases side by side, and the key assumptions cite the uploaded document.
+    scenarios = deck.slides[2].table
+    assert scenarios is not None
+    assert scenarios.columns[1:] == ["Base", "Upside", "Downside"]
+    assumptions = deck.slides[3].table
+    assert assumptions is not None
+    growth = assumptions.rows[0]
+    assert growth.label == "Revenue growth"
+    assert growth.cells[1] == "From the accounts"
+    assert growth.cells[2].startswith("Annual Report FY2026, p. ")
+    assert all(o == "code" for o in result.origins.values())
+
+
+def test_checks_and_payload_round_trip(plan: ApprovedPlan) -> None:
+    output = stage_output(build(plan))
+    payload = json.loads(json.dumps(output.payload))
+    assert {c["name"]: c["passed"] for c in payload["checks"]} == {
+        "deck_under_five_slides": True,
+        "plan_checks_pass": True,
+        "drivers_cited": True,
+    }
+    deck = Deck.model_validate(payload["deck"])
+    assert deck.company == "Senus PLC"
+    narrative, origins = narrative_from_payload(payload)
+    assert narrative.summary == payload["narrative"]["summary"]
+    assert origins["headline"] == "code"
+
+
+def test_incomplete_plan_is_refused(plan: ApprovedPlan) -> None:
+    scenarios = {**plan.scenarios, "scenarios": plan.scenarios["scenarios"][:1]}
+    broken = ApprovedPlan(
+        plan.company, plan.historicals, plan.assumptions, scenarios, plan.prepared_on
+    )
+    with pytest.raises(PlanError, match="upside, downside"):
+        build(broken)
+
+
+async def test_narrative_numbers_are_inserted_by_code(plan: ApprovedPlan) -> None:
+    table = metrics(build(plan).figures)
+    need = next(mid for mid, m in table.items() if m.name == "Base case peak funding need")
+    point = CommentaryPoint
+    typed = ReportNarrative(
+        headline=f"The plan needs {{{need}}} of new equity.",
+        summary=[point(text="Revenue reaches 2.4 million.")],  # a typed number
+        funding=[point(text=f"Raise {{{need}}} from Jul 2026.")],
+        risks=[point(text="Growth may slow.")],
+    )
+    fixed = typed.model_copy(update={"summary": [point(text="Revenue keeps growing.")]})
+    llm = FakeLLM().queue(typed, fixed)
+    result = await run_stage(llm, plan, CONFIG)
+    assert len(llm.calls) == 2
+    assert result.rejected == []
+    assert result.narrative.headline.startswith("The plan needs €")
+    assert result.narrative.funding == [result.narrative.funding[0]]
+    assert "{M" not in _texts(result.deck)
+    assert result.origins == dict.fromkeys(("headline", "summary", "funding", "risks"), "model")
+    assert result.deck.slides[0].takeaway == result.narrative.headline
+
+
+async def test_sections_the_model_gets_wrong_keep_the_code_text(plan: ApprovedPlan) -> None:
+    point = CommentaryPoint
+    bad = ReportNarrative(
+        headline="Needs 12 million.",
+        summary=[point(text="Fine words.")],
+        funding=[point(text="{M999} soon.")],
+        risks=[point(text="Costs may rise.")],
+    )
+    result = await run_stage(FakeLLM().queue(bad, bad), plan, CONFIG)
+    code = build(plan).narrative
+    assert result.narrative.headline == code.headline
+    assert result.narrative.funding == code.funding
+    assert result.narrative.summary == ["Fine words."]
+    assert result.origins["headline"] == "code"
+    assert len(result.rejected) == 2
+
+
+async def test_a_failing_model_leaves_the_deck_standing(plan: ApprovedPlan) -> None:
+    result = await run_stage(FakeLLM(), plan, CONFIG)
+    assert len(result.deck.slides) == 4
+    assert any(n.startswith("Narrative unavailable") for n in result.notes)
+
+
+def test_a_person_can_rewrite_the_narrative(plan: ApprovedPlan) -> None:
+    result = build(plan)
+    edit(result, {"headline": " Raise now. ", "risks": ["Churn", " "]}, "Luca")
+    assert result.narrative.headline == "Raise now."
+    assert result.narrative.risks == ["Churn"]
+    assert result.origins["headline"] == "edited"
+    assert result.origins["summary"] == "code"
+    assert result.edited_by == "Luca"
+    assert stage_output(result).payload["narrative"]["edited_by"] == "Luca"
+
+
+def test_rendered_file_is_a_four_slide_deck_with_native_charts(plan: ApprovedPlan) -> None:
+    deck = build(plan).deck
+    prs = Presentation(BytesIO(render(deck)))
+    assert len(prs.slides) == 4
+    texts = [
+        "\n".join(s.text_frame.text for s in slide.shapes if s.has_text_frame)
+        for slide in prs.slides
+    ]
+    assert deck.slides[0].takeaway in texts[0]
+    charts = [s for slide in prs.slides for s in slide.shapes if s.has_chart]
+    tables = [s for slide in prs.slides for s in slide.shapes if s.has_table]
+    assert len(charts) == 3
+    assert len(tables) == 3
+    first_table = tables[0].table
+    assert first_table.cell(1, 0).text == "Revenue"

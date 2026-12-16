@@ -56,6 +56,13 @@ explicit_package_bases = true
 module = ["arq.*", "pytesseract.*", "pdfplumber.*", "pypdfium2.*"]
 ignore_missing_imports = true
 
+[[tool.mypy.overrides]]
+# python-pptx's inline types are partial (positions typed as Length, charts untyped);
+# the renderer is checked as untyped code against it.
+module = ["pptx.*"]
+follow_imports = "skip"
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 addopts = "-ra --strict-markers --import-mode=importlib -m 'not integration'"
 markers = ["integration: needs a real Postgres (DATABASE_URL)"]

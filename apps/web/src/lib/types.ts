@@ -274,3 +274,75 @@ export interface ScenariosPayload {
 export interface ScenarioOverride extends ForecastOverride {
   scenario: Exclude<ScenarioName, "base">;
 }
+
+// Board report (agents.report.spec.Deck and the report stage payload).
+export type ReportSection = "headline" | "summary" | "funding" | "risks";
+export type NarrativeOrigin = "model" | "code" | "edited";
+
+export interface DeckTile {
+  label: string;
+  value: string;
+  note: string;
+  tone: "neutral" | "good" | "bad";
+}
+
+export interface DeckTable {
+  columns: string[];
+  rows: { label: string; cells: string[]; bold: boolean }[];
+  first_forecast_column: number | null;
+  unit_note: string;
+  column_weights: number[] | null;
+}
+
+export interface DeckChart {
+  kind: "columns" | "lines";
+  title: string;
+  categories: string[];
+  series: { name: string; values: (number | null)[] }[];
+  number_format: string;
+  unit_note: string;
+}
+
+export interface DeckSlide {
+  title: string;
+  takeaway: string;
+  tiles: DeckTile[];
+  table: DeckTable | null;
+  chart: DeckChart | null;
+  bullets: string[];
+  bullets_title: string;
+  footnote: string;
+}
+
+export interface Deck {
+  company: string;
+  title: string;
+  subtitle: string;
+  currency: string | null;
+  prepared_on: string;
+  slides: DeckSlide[];
+}
+
+export interface ReportNarrative {
+  headline: string;
+  summary: string[];
+  funding: string[];
+  risks: string[];
+  origins: Record<ReportSection, NarrativeOrigin>;
+  edited_by: string | null;
+}
+
+export interface ReportPayload {
+  deck: Deck;
+  narrative: ReportNarrative;
+  checks: Check[];
+  notes: string[];
+  rejected_commentary: string[];
+}
+
+export type NarrativeEdit = Partial<{
+  headline: string;
+  summary: string[];
+  funding: string[];
+  risks: string[];
+}>;

@@ -4,8 +4,10 @@ A full-stack web application where a CFO uploads a company's documents and a pip
 agents builds a 3-statement financial model, a 5-year forecast, scenarios and a short board
 report. A person reviews and can override the output of every stage before the next one runs.
 
-> **Status:** document ingestion, 3-year historicals, drivers, the 5-year forecast with the
-> monthly budget and the base/upside/downside scenarios are implemented end to end (packages, worker, API and web UI). Later stages follow `docs/adr/0003-agent-design.md`.
+> **Status:** every stage is implemented end to end (packages, worker, API and web UI):
+> document ingestion, 3-year historicals, drivers, the 5-year forecast with the monthly budget,
+> the base/upside/downside scenarios and the board report (PowerPoint). Design decisions are in
+> `docs/adr/0003-agent-design.md`.
 
 ## Architecture
 
@@ -224,6 +226,43 @@ Changing the base case goes through the forecast (and makes the scenarios stale)
 case goes through `POST /plan-runs/{id}/scenarios/overrides` with `"scenario": "upside"` or
 `"downside"`, which re-runs only the scenarios.
 
+## Board report (stage 6)
+
+`agents.report` turns the approved plan into a PowerPoint deck of four slides (the brief asks
+for fewer than five):
+
+1. **Summary:** revenue and EBITDA in the last forecast year, the base-case funding need and
+   the cash runway as headline figures, revenue against new funding by year, and the summary.
+2. **Historicals and five-year forecast:** the actual years, the budget year and the forecast
+   years (revenue, growth, margins, EBITDA, net income, free cash flow, cash, funding raised)
+   with a revenue and EBITDA chart.
+3. **Scenarios:** base, upside and downside side by side (revenue, EBITDA, funding need, when
+   cash runs out) and cash before new funding by year for each case.
+4. **Runway and funding:** when cash runs out, the base and downside funding need, the key
+   assumptions with who set them and the page of the document they come from, and the
+   funding and risk points.
+
+- **Code lays out the deck** from the approved stage outputs as stored (historicals, drivers,
+  scenarios whose base case is the approved forecast), so the slides say exactly what was
+  reviewed. The deck is stored as data (`agents.report.spec.Deck`); the `.pptx` is drawn from
+  it on download (`GET /plan-runs/{id}/report/download`) with native, editable charts and
+  tables. Colours and fonts live in one `Theme`.
+- **Narrative (agent):** one optional call writes the headline and the summary, funding and
+  risk points under the metric-id rule of the forecast commentary, at most 260 characters a
+  point. A section the model gets wrong (after one retry) or a failed call keeps sentences
+  written by code, so the deck never depends on the model.
+- **Review:** a person can rewrite the headline or any section
+  (`PUT /plan-runs/{id}/report/narrative`); it is saved as a new attempt marked "edited in
+  review" with the author. Figures cannot be edited there: they change through the earlier
+  stages, which make the report stale. Approving the report completes the plan.
+- **Checks:** fewer than five slides, the approved plan's checks pass, and every driver of the
+  base case cites a document.
+
+```bash
+uv run python -m agents.report senus.json --plan senus_plan.json --company "Senus PLC" \
+    --out senus_board_report.pptx            # add --no-llm for code-written sentences only
+```
+
 ## Web app
 
 The Next.js app is a thin backend-for-frontend over the API:
@@ -242,7 +281,9 @@ The Next.js app is a thin backend-for-frontend over the API:
   and runway tiles, the checked commentary, the inputs per year with their origin, click to
   override one year or all, the integrated statements next to the last actual year, and the
   12-month budget) and the scenarios (the three cases side by side, their assumptions, and the
-  chosen case in full with inputs that can be changed for that case only). A stage is approved from the banner; failed checks have to be accepted
+  chosen case in full with inputs that can be changed for that case only) and the board
+  report (a preview of every slide, "Download PowerPoint", and the words of the slides to
+  rewrite, each marked as written by the model, by code or in review). A stage is approved from the banner; failed checks have to be accepted
   explicitly; a failed or stale stage has a "Run again" button, and a stage that is next but has
   not run (approved before it existed) has "Run this stage".
 

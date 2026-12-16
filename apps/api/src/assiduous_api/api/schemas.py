@@ -2,7 +2,7 @@
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -133,6 +133,23 @@ class HistoricalOverrideIn(BaseModel):
     period_end: date
     value: Decimal = Field(allow_inf_nan=False)
     reason: str = Field(min_length=3, max_length=2000)
+
+
+_Point = Annotated[str, Field(min_length=1, max_length=400)]
+
+
+class ReportNarrativeIn(BaseModel):
+    """A rewrite of the report's words; sections left out keep their text."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    headline: str | None = Field(default=None, min_length=3, max_length=300)
+    summary: list[_Point] | None = Field(default=None, min_length=1, max_length=5)
+    funding: list[_Point] | None = Field(default=None, min_length=1, max_length=5)
+    risks: list[_Point] | None = Field(default=None, min_length=1, max_length=5)
+
+    def changes(self) -> dict[str, str | list[str]]:
+        return {k: v for k, v in self.model_dump().items() if v is not None}
 
 
 class DriverOverrideIn(BaseModel):

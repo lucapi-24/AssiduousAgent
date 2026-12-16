@@ -1,13 +1,16 @@
 """Plan runs: start the pipeline, follow each stage, approve it or override its output."""
 
+import re
 from collections import defaultdict
-from typing import Annotated
+from typing import Annotated, cast
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import select
 
 from agents import PIPELINE, StageName
+from agents.report import Deck, render
+from agents.report.stage import Section
 from assiduous_api.api.deps import CompanyDep, CurrentUser, EditorUser, QueueDep, SessionDep
 from assiduous_api.api.schemas import (
     ApproveRequest,
@@ -19,6 +22,7 @@ from assiduous_api.api.schemas import (
     HistoricalOverrideIn,
     PlanRunDetail,
     PlanRunOut,
+    ReportNarrativeIn,
     ScenarioOverrideIn,
     SourceOut,
     StageRunOut,
@@ -30,6 +34,7 @@ from assiduous_api.models import (
     AssumptionSource,
     Company,
     PlanRun,
+    RunStatus,
     StageRun,
 )
 from assiduous_api.services import planning
@@ -302,3 +307,58 @@ async def override_driver(
         raise _conflict(exc) from exc
     await session.commit()
     return await _drivers(session, run)
+
+
+PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+
+
+def _filename(deck: Deck) -> str:
+    company = re.sub(r"[^A-Za-z0-9]+", "-", deck.company).strip("-").lower() or "company"
+    return f"{company}-board-report-{deck.prepared_on.isoformat()}.pptx"
+
+
+@router.get(
+    "/plan-runs/{plan_run_id}/report/download",
+    response_class=Response,
+    responses={
+        200: {"content": {PPTX: {}}, "description": "The board deck"},
+        409: {"description": "The report has not been built"},
+    },
+)
+async def download_report(run: PlanRunDep, session: SessionDep) -> Response:
+    """The board deck as PowerPoint, drawn from the latest report (under review or approved)."""
+    current = (await planning.latest_attempts(session, run.id)).get(StageName.REPORT)
+    if (
+        current is None
+        or current.output is None
+        or current.status not in {RunStatus.AWAITING_REVIEW, RunStatus.APPROVED}
+    ):
+        raise HTTPException(status.HTTP_409_CONFLICT, "The report has not been built")
+    deck = Deck.model_validate(current.output["payload"]["deck"])
+    return Response(
+        content=render(deck),
+        media_type=PPTX,
+        headers={
+            "Content-Disposition": f'attachment; filename="{_filename(deck)}"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.put(
+    "/plan-runs/{plan_run_id}/report/narrative",
+    responses={409: {"description": "The report has not been built"}},
+)
+async def edit_report(
+    run: PlanRunDep, body: ReportNarrativeIn, user: EditorUser, session: SessionDep
+) -> PlanRunDetail:
+    """Rewrite the report's headline, summary, funding or risk points (numbers stay computed)."""
+    changes = cast(dict[Section, str | list[str]], body.changes())
+    if not changes:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Nothing to change")
+    try:
+        await planning.edit_report(session, run, user, changes)
+    except planning.PlanError as exc:
+        raise _conflict(exc) from exc
+    await session.commit()
+    return await _detail(session, run)

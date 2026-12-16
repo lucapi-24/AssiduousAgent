@@ -14,7 +14,9 @@ import type {
   ForecastOverride,
   ForecastPayload,
   HistoricalsPayload,
+  NarrativeEdit,
   PlanRunDetail,
+  ReportPayload,
   ScenarioOverride,
   ScenariosPayload,
   StageId,
@@ -26,12 +28,13 @@ import { EventsFeed } from "./events-feed";
 import { ForecastView } from "./forecast-view";
 import { HistoricalsView, type HistoricalOverride } from "./historicals-view";
 import { PipelineSteps } from "./pipeline-steps";
+import { ReportView } from "./report-view";
 import { ScenariosView } from "./scenarios-view";
 import { Button, Card, ErrorText, Muted, StatusBadge } from "./ui";
 import { usePoll } from "./use-poll";
 
 const WORKING = new Set(["pending", "running"]);
-const TABS = ["historicals", "assumptions", "forecast", "scenarios"] as const;
+const TABS = ["historicals", "assumptions", "forecast", "scenarios", "report"] as const;
 type Tab = (typeof TABS)[number];
 
 interface PlanData {
@@ -92,6 +95,8 @@ export function PlanView() {
     act(() => postJson(`/plan-runs/${planId}/forecast/overrides`, o));
   const overrideScenario = (o: ScenarioOverride) =>
     act(() => postJson(`/plan-runs/${planId}/scenarios/overrides`, o));
+  const editReport = (edit: NarrativeEdit) =>
+    act(() => postJson(`/plan-runs/${planId}/report/narrative`, edit, "PUT"));
   const rerun = (id: StageId) =>
     act(() => postJson(`/plan-runs/${planId}/stages/${id}/rerun`, {}));
 
@@ -140,6 +145,7 @@ export function PlanView() {
           onOverrideDriver={overrideDriver}
           onOverrideForecast={overrideForecast}
           onOverrideScenario={overrideScenario}
+          onEditReport={editReport}
           onRerun={() => rerun(current.stage)}
         />
       ) : waiting(shown) ? (
@@ -170,7 +176,10 @@ function ApproveBar({
   return (
     <div className="flex flex-wrap items-center gap-4 rounded-lg border border-sky-200 bg-sky-50 p-4 text-sm dark:border-sky-900 dark:bg-sky-950">
       <span className="flex-1">
-        <strong>{label}</strong> is ready for your review. Approving it starts the next stage.
+        <strong>{label}</strong> is ready for your review.{" "}
+        {current.stage === "report"
+          ? "Approving it completes the plan."
+          : "Approving it starts the next stage."}
       </span>
       {failed > 0 && (
         <label className="flex items-center gap-2 text-red-700 dark:text-red-400">
@@ -206,6 +215,7 @@ function StagePanel({
   onOverrideDriver,
   onOverrideForecast,
   onOverrideScenario,
+  onEditReport,
   onRerun,
 }: {
   stageRun: StageRun;
@@ -216,6 +226,7 @@ function StagePanel({
   onOverrideDriver: (driver: string, value: string, reason: string) => Promise<void>;
   onOverrideForecast: (override: ForecastOverride) => Promise<void>;
   onOverrideScenario: (override: ScenarioOverride) => Promise<void>;
+  onEditReport: (edit: NarrativeEdit) => Promise<void>;
   onRerun: () => Promise<void>;
 }) {
   const editable = stageRun.status === "awaiting_review" || stageRun.status === "approved";
@@ -269,6 +280,13 @@ function StagePanel({
           <ScenariosView
             payload={payload as ScenariosPayload}
             onOverride={editable ? onOverrideScenario : undefined}
+          />
+        )}
+        {payload !== undefined && stageRun.stage === "report" && (
+          <ReportView
+            payload={payload as ReportPayload}
+            downloadUrl={`/api/backend/plan-runs/${planId}/report/download`}
+            onEdit={editable ? onEditReport : undefined}
           />
         )}
       </Card>

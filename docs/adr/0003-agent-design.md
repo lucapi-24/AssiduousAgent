@@ -173,3 +173,19 @@ planner agent. Adding a stage means adding a state and its checks, not re-prompt
   companies; debt keeps the interest cost and shows the effect on equity.
 - The model compares the cases under the same metric-id rule as the forecast commentary.
 
+## Implementation notes (board report)
+
+- The report is built from the approved stage outputs as stored, not by re-running the
+  engine, so it cannot show a figure that differs from what was reviewed. A change upstream
+  marks it stale like any later stage.
+- The deck is data first (`Deck`: slides with tiles, tables, charts and points) and a file
+  second. The stage stores the data for review; the API draws the `.pptx` on download. This
+  keeps binary files out of the database and the worker stateless, lets a person edit the
+  words before any file exists, and lets the visual style change without touching content.
+- The model writes words only, under the metric-id rule; each section falls back to sentences
+  written by code, so a missing API key or a bad answer degrades the prose, not the report.
+  The forecast and scenario commentary already approved in earlier stages is reused on their
+  slides rather than asked for again.
+- People edit the narrative, not the numbers. Numbers change through overrides in the stage
+  that owns them, which keeps one source of truth and an audit trail per figure.
+

@@ -15,6 +15,7 @@ from agents.forecast import ForecastConfig
 from agents.ingestion import IngestionConfig
 from agents.llm import StructuredLLM
 from agents.providers import build_llm as build_provider_llm
+from agents.report import ReportConfig
 from assiduous_api.core.config import Settings, get_settings
 from assiduous_api.core.logging import configure_logging
 from assiduous_api.db.session import get_sessionmaker
@@ -71,6 +72,9 @@ async def run_plan_stage_job(ctx: dict[str, Any], stage_run_id: str) -> None:
             settings.llm_provider, model=settings.llm_strong_model
         ),
         forecast_config=ForecastConfig.for_provider(
+            settings.llm_provider, model=settings.llm_strong_model
+        ),
+        report_config=ReportConfig.for_provider(
             settings.llm_provider, model=settings.llm_strong_model
         ),
     )
