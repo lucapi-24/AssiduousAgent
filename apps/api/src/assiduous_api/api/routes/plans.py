@@ -19,6 +19,7 @@ from assiduous_api.api.schemas import (
     HistoricalOverrideIn,
     PlanRunDetail,
     PlanRunOut,
+    ScenarioOverrideIn,
     SourceOut,
     StageRunOut,
 )
@@ -197,6 +198,37 @@ async def override_forecast(
             year=body.year,
             value=body.value,
             reason=body.reason,
+        )
+    except planning.PlanError as exc:
+        raise _conflict(exc) from exc
+    await session.commit()
+    await _enqueue(queue, stage_run)
+    return await _detail(session, run)
+
+
+@router.post(
+    "/plan-runs/{plan_run_id}/scenarios/overrides",
+    status_code=status.HTTP_202_ACCEPTED,
+    responses={409: {"description": "Forecast not approved, value out of range or unknown year"}},
+)
+async def override_scenario(
+    run: PlanRunDep,
+    body: ScenarioOverrideIn,
+    user: EditorUser,
+    session: SessionDep,
+    queue: QueueDep,
+) -> PlanRunDetail:
+    """Set an input of the upside or downside case; the scenarios are rebuilt with it."""
+    try:
+        stage_run = await planning.override_forecast(
+            session,
+            run,
+            user,
+            key=body.input,
+            year=body.year,
+            value=body.value,
+            reason=body.reason,
+            scenario=body.scenario,
         )
     except planning.PlanError as exc:
         raise _conflict(exc) from exc

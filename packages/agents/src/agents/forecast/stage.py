@@ -203,6 +203,8 @@ def metrics(result: ForecastResult) -> dict[str, Metric]:
             found.append(Metric(f"{line.value} {tag}", period[line], Unit.AMOUNT))
     funding = f.funding
     found.append(Metric("peak funding need", funding.peak_funding, Unit.AMOUNT))
+    found.append(Metric("new equity raised over the plan", funding.equity_raised, Unit.AMOUNT))
+    found.append(Metric("peak debt drawn", funding.peak_debt, Unit.AMOUNT))
     if funding.runway_months is not None:
         found.append(
             Metric(
@@ -267,8 +269,8 @@ def facts(f: Forecast) -> list[str]:
         ),
         "Minimum cash is a buffer the plan keeps by drawing funding (set by "
         f"{minimum.origin.value}); cash sitting at that level is the policy, not an outcome",
-        "The funding facility is a modelling device that sizes the funding need; it is not a "
-        "committed loan, and the need could be met by debt or equity",
+        "Funding is a modelling device that sizes the need; it is not committed. "
+        + _funding_mix(f),
         "Cash falls below the minimum in: "
         + (funding.first_funding_period or "never within the forecast"),
         "Cash would run out without new funding in: "
@@ -279,6 +281,15 @@ def facts(f: Forecast) -> list[str]:
     if f.inputs.h1_revenue_share is not None:
         out.append("The budget follows last year's split of revenue between H1 and H2")
     return out
+
+
+def _funding_mix(f: Forecast) -> str:
+    shares = {v.value for v in f.inputs.values[Input.EQUITY_FUNDING_SHARE]}
+    if shares == {Decimal(1)}:
+        return "Shortfalls are funded with new equity (no interest)"
+    if shares == {Decimal(0)}:
+        return "Shortfalls are funded with debt (the funding facility, which carries interest)"
+    return "Shortfalls are funded partly with new equity and partly with debt"
 
 
 def _show(metric: Metric, currency: str | None) -> str:
@@ -443,6 +454,8 @@ def payload(result: ForecastResult) -> dict[str, Any]:
             "peak_funding_period": funding.peak_funding_period,
             "first_funding_period": funding.first_funding_period,
             "cash_out_period": funding.cash_out_period,
+            "equity_raised": amount(funding.equity_raised),
+            "peak_debt": amount(funding.peak_debt),
             "runway_months": None
             if funding.runway_months is None
             else str(funding.runway_months.quantize(Decimal("0.1"))),

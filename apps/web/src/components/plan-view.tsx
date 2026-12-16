@@ -15,6 +15,8 @@ import type {
   ForecastPayload,
   HistoricalsPayload,
   PlanRunDetail,
+  ScenarioOverride,
+  ScenariosPayload,
   StageId,
   StageRun,
 } from "@/lib/types";
@@ -24,11 +26,12 @@ import { EventsFeed } from "./events-feed";
 import { ForecastView } from "./forecast-view";
 import { HistoricalsView, type HistoricalOverride } from "./historicals-view";
 import { PipelineSteps } from "./pipeline-steps";
+import { ScenariosView } from "./scenarios-view";
 import { Button, Card, ErrorText, Muted, StatusBadge } from "./ui";
 import { usePoll } from "./use-poll";
 
 const WORKING = new Set(["pending", "running"]);
-const TABS = ["historicals", "assumptions", "forecast"] as const;
+const TABS = ["historicals", "assumptions", "forecast", "scenarios"] as const;
 type Tab = (typeof TABS)[number];
 
 interface PlanData {
@@ -74,7 +77,11 @@ export function PlanView() {
   const { run, documents, drivers } = data;
   const stage = (id: StageId) => run.stages.find((s) => s.stage === id);
   const statuses = Object.fromEntries(run.stages.map((s) => [s.stage, s.status]));
-  const shown: Tab = tab ?? [...TABS].reverse().find((id) => stage(id)) ?? "historicals";
+  // A stage that is next but has not run yet (e.g. approved before it existed) can be started.
+  const waiting = (id: StageId) =>
+    !stage(id) && run.current_stage === id && run.status === "pending";
+  const shown: Tab =
+    tab ?? [...TABS].reverse().find((id) => stage(id) || waiting(id)) ?? "historicals";
   const current = stage(shown);
 
   const overrideHistorical = (o: HistoricalOverride) =>
@@ -83,6 +90,8 @@ export function PlanView() {
     act(() => postJson(`/plan-runs/${planId}/drivers/${driver}`, { value, reason }, "PUT"));
   const overrideForecast = (o: ForecastOverride) =>
     act(() => postJson(`/plan-runs/${planId}/forecast/overrides`, o));
+  const overrideScenario = (o: ScenarioOverride) =>
+    act(() => postJson(`/plan-runs/${planId}/scenarios/overrides`, o));
   const rerun = (id: StageId) =>
     act(() => postJson(`/plan-runs/${planId}/stages/${id}/rerun`, {}));
 
@@ -108,7 +117,7 @@ export function PlanView() {
             key={id}
             role="tab"
             aria-selected={shown === id}
-            disabled={!stage(id)}
+            disabled={!stage(id) && !waiting(id)}
             onClick={() => setTab(id)}
             className={`rounded-md px-3 py-1.5 text-sm ${
               shown === id
@@ -130,8 +139,14 @@ export function PlanView() {
           onOverrideHistorical={overrideHistorical}
           onOverrideDriver={overrideDriver}
           onOverrideForecast={overrideForecast}
+          onOverrideScenario={overrideScenario}
           onRerun={() => rerun(current.stage)}
         />
+      ) : waiting(shown) ? (
+        <div className="flex items-center gap-3">
+          <Muted>The previous stage is approved; this one has not run yet.</Muted>
+          <Button onClick={() => rerun(shown).catch(() => undefined)}>Run this stage</Button>
+        </div>
       ) : (
         <Muted>This stage has not run yet.</Muted>
       )}
@@ -190,6 +205,7 @@ function StagePanel({
   onOverrideHistorical,
   onOverrideDriver,
   onOverrideForecast,
+  onOverrideScenario,
   onRerun,
 }: {
   stageRun: StageRun;
@@ -199,6 +215,7 @@ function StagePanel({
   onOverrideHistorical: (o: HistoricalOverride) => Promise<void>;
   onOverrideDriver: (driver: string, value: string, reason: string) => Promise<void>;
   onOverrideForecast: (override: ForecastOverride) => Promise<void>;
+  onOverrideScenario: (override: ScenarioOverride) => Promise<void>;
   onRerun: () => Promise<void>;
 }) {
   const editable = stageRun.status === "awaiting_review" || stageRun.status === "approved";
@@ -246,6 +263,12 @@ function StagePanel({
           <ForecastView
             payload={payload as ForecastPayload}
             onOverride={editable ? onOverrideForecast : undefined}
+          />
+        )}
+        {payload !== undefined && stageRun.stage === "scenarios" && (
+          <ScenariosView
+            payload={payload as ScenariosPayload}
+            onOverride={editable ? onOverrideScenario : undefined}
           />
         )}
       </Card>

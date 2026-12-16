@@ -156,3 +156,20 @@ planner agent. Adding a stage means adding a state and its checks, not re-prompt
 - The model only explains. Its commentary refers to figures by id and code inserts them, which
   makes "every number in the narrative comes from the model" checkable rather than hoped for;
   the same pattern is intended for the board report.
+
+## Implementation notes (scenarios)
+
+- A scenario is not a separate model: it is the base inputs plus stated adjustments plus a
+  person's overrides for that case, run through the same engine. Differences between cases
+  can therefore only come from inputs a reviewer can see, and every case passes the same
+  checks. The base case is rebuilt from the forecast's inputs, so it cannot drift from the
+  approved forecast.
+- The default sensitivities are a policy (symmetric moves on growth, margin, cost growth and
+  collection), not a model's guess. Having the model propose company-specific cases from the
+  documents' risk sections was considered; it is left for when risks are extracted as cited
+  facts, so that an adjustment can cite its source like a driver does.
+- Funding is an input, not a fixed mechanism: `equity_funding_share` splits each shortfall
+  between new equity and debt, per year and per case. Equity is the default for loss-making
+  companies; debt keeps the interest cost and shows the effect on equity.
+- The model compares the cases under the same metric-id rule as the forecast commentary.
+

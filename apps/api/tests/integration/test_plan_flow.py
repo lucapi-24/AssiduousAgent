@@ -176,6 +176,7 @@ async def test_plan_run_from_historicals_to_overridden_drivers(
     assert growth["overrides"][0]["reason"] == "Senus 2030 target"
 
     await _forecast(client, sessionmaker, headers, queue, run_id)
+    await _scenarios(client, sessionmaker, headers, queue, run_id)
     await _override_historicals(client, sessionmaker, headers, queue, run_id)
 
 
@@ -244,6 +245,80 @@ async def _forecast(
     assert rerun.status_code == 202
     again = await client.post(f"/plan-runs/{run_id}/stages/forecast/rerun", headers=headers)
     assert again.status_code == 409  # already queued
+    await _run_queued(queue, sessionmaker)
+
+
+async def _scenarios(
+    client: httpx.AsyncClient,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    headers: dict[str, str],
+    queue: FakeQueue,
+    run_id: str,
+) -> None:
+    """Approved forecast → base, upside and downside → a person changes the downside's funding."""
+    early = await client.post(
+        f"/plan-runs/{run_id}/scenarios/overrides",
+        json={
+            "scenario": "downside",
+            "input": "equity_funding_share",
+            "value": "0",
+            "reason": "early",
+        },
+        headers=headers,
+    )
+    assert early.status_code == 409  # the forecast is not approved yet
+    approved = await client.post(f"/plan-runs/{run_id}/approve", json={}, headers=headers)
+    assert approved.json()["current_stage"] == "scenarios"
+    await _run_queued(queue, sessionmaker)
+    detail = (await client.get(f"/plan-runs/{run_id}", headers=headers)).json()
+    scenarios = _stage(detail, "scenarios")
+    assert scenarios["status"] == "awaiting_review", scenarios["error"]
+    assert [c["name"] for c in scenarios["checks"]] == [
+        "base_statements_tie",
+        "upside_statements_tie",
+        "downside_statements_tie",
+    ]
+    assert all(c["passed"] for c in scenarios["checks"])
+    cases = {s["name"]: s for s in scenarios["output"]["payload"]["scenarios"]}
+    forecast = _stage(detail, "forecast")["output"]["payload"]
+    # The base case is the approved forecast.
+    assert cases["base"]["forecast"]["columns"] == forecast["columns"]
+    peak = {name: float(c["summary"]["peak_funding"]) for name, c in cases.items()}
+    assert peak["upside"] < peak["base"] < peak["downside"]
+
+    base_case = await client.post(
+        f"/plan-runs/{run_id}/scenarios/overrides",
+        json={"scenario": "base", "input": "tax_rate", "value": "0.2", "reason": "base"},
+        headers=headers,
+    )
+    assert base_case.status_code == 422  # the base case changes through the forecast
+    changed = await client.post(
+        f"/plan-runs/{run_id}/scenarios/overrides",
+        json={
+            "scenario": "downside",
+            "input": "equity_funding_share",
+            "value": "0",
+            "reason": "bank facility",
+        },
+        headers=headers,
+    )
+    assert changed.status_code == 202
+    assert _stage(changed.json(), "scenarios")["attempt"] == 2
+    await _run_queued(queue, sessionmaker)
+    detail = (await client.get(f"/plan-runs/{run_id}", headers=headers)).json()
+    cases = {s["name"]: s for s in _stage(detail, "scenarios")["output"]["payload"]["scenarios"]}
+    assert float(cases["downside"]["summary"]["peak_debt"]) > 0
+    assert float(cases["downside"]["summary"]["equity_raised"]) == 0
+    assert float(cases["base"]["summary"]["peak_debt"]) == 0
+
+    # Changing the base case re-runs the forecast and makes the scenarios stale.
+    rebased = await client.post(
+        f"/plan-runs/{run_id}/forecast/overrides",
+        json={"input": "minimum_cash", "value": "100000", "reason": "covenant"},
+        headers=headers,
+    )
+    assert rebased.status_code == 202
+    assert _stage(rebased.json(), "scenarios")["status"] == "stale"
     await _run_queued(queue, sessionmaker)
 
 

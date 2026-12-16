@@ -171,7 +171,7 @@ export interface ForecastPeriod {
   values: Record<string, string>;
 }
 
-export type InputOrigin = "driver" | "default" | "override";
+export type InputOrigin = "driver" | "default" | "override" | "scenario";
 
 export interface ForecastInputValue {
   year: string;
@@ -196,6 +196,8 @@ export interface FundingSummary {
   peak_funding_period: string | null;
   first_funding_period: string | null;
   cash_out_period?: string | null; // absent in forecasts stored before it was added
+  equity_raised?: string | null; // absent in forecasts stored before equity funding
+  peak_debt?: string | null;
   runway_months: string | null;
 }
 
@@ -226,4 +228,49 @@ export interface ForecastOverride {
   year: string | null;
   value: string;
   reason: string;
+}
+
+export type ScenarioName = "base" | "upside" | "downside";
+
+export interface ScenarioSummary {
+  last_year: string;
+  revenue: string;
+  ebitda: string;
+  ebitda_margin: string | null;
+  net_income: string;
+  closing_cash: string;
+  total_equity: string;
+  peak_funding: string;
+  peak_funding_period: string | null;
+  equity_raised: string;
+  peak_debt: string;
+  first_funding_period: string | null;
+  cash_out_period: string | null;
+  runway_months: string | null;
+  ebitda_positive_in: string | null;
+  free_cash_flow_positive_in: string | null;
+}
+
+export interface ScenarioCase {
+  name: ScenarioName;
+  label: string;
+  adjustments: { input: string; delta: string; note: string }[];
+  summary: ScenarioSummary;
+  forecast: ForecastPayload;
+}
+
+export interface ScenariosPayload {
+  currency: string | null;
+  scenarios: ScenarioCase[];
+  ordering: { metric: string; passed: boolean; detail: string }[];
+  checks: Check[];
+  notes: string[];
+  warnings: string[];
+  commentary: string[];
+  rejected_commentary: string[];
+  sources: Record<string, SourceRef>;
+}
+
+export interface ScenarioOverride extends ForecastOverride {
+  scenario: Exclude<ScenarioName, "base">;
 }

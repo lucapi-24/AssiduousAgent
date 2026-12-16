@@ -4,8 +4,8 @@ A full-stack web application where a CFO uploads a company's documents and a pip
 agents builds a 3-statement financial model, a 5-year forecast, scenarios and a short board
 report. A person reviews and can override the output of every stage before the next one runs.
 
-> **Status:** document ingestion, 3-year historicals, drivers and the 5-year forecast with the
-> monthly budget are implemented end to end (packages, worker, API and web UI). Later stages follow `docs/adr/0003-agent-design.md`.
+> **Status:** document ingestion, 3-year historicals, drivers, the 5-year forecast with the
+> monthly budget and the base/upside/downside scenarios are implemented end to end (packages, worker, API and web UI). Later stages follow `docs/adr/0003-agent-design.md`.
 
 ## Architecture
 
@@ -161,8 +161,9 @@ years from the closing balance sheet of the last historical year. No LLM touches
 
 - **Inputs:** one value per year for each input: a person's override for that year (or for all
   years), else the approved driver, else a stated fallback shown as `default` for review.
-  Two policies complete them: `minimum_cash` (default: one month of operating costs) and
-  `funding_interest_rate` (default 10%), both shown as `default` until someone sets them.
+  Three policies complete them, shown as `default` until someone sets them: `minimum_cash`
+  (one month of operating costs), `equity_funding_share` (100%: shortfalls are funded with new
+  shares; 0% funds them with debt) and `funding_interest_rate` (10%, on the debt part only).
 - **Mechanics:** revenue grows at `revenue_growth`; cost of sales from `gross_margin`; cash
   operating costs (excluding D&A) grow at `opex_growth`; investment is
   `investment_to_revenue` × revenue, split between intangibles and PP&E as last year's cash
@@ -171,10 +172,13 @@ years from the closing balance sheet of the last historical year. No LLM touches
   creditor days on trailing-twelve-month revenue and costs (a trade balance above 120 days is
   not trade terms: the excess is kept flat as other receivables/payables); tax is `tax_rate` × PBT (a credit
   on losses when the historical rate is a credit); lines without a driver are held flat.
-- **Funding:** cash never goes negative silently. When cash would fall below `minimum_cash` a
-  funding facility is drawn and later surpluses repay it; its interest is charged on the
-  opening balance, so there is no circular reference. The peak facility is the funding need and
-  the month it is first drawn ends the cash runway (the inputs of the scenarios stage).
+- **Funding:** cash never goes negative silently. When cash would fall below `minimum_cash` the
+  shortfall is funded: `equity_funding_share` of it as new equity (a `new_equity` line in
+  equity, `equity_raised` in the cash flow) and the rest from a debt facility that later
+  surpluses repay, with interest on its opening balance (no circular reference). Equity is the
+  default because lenders do not fund losses and debt would leave a loss-making company with
+  negative equity. The peak of funding outstanding is the funding need; the month cash would
+  reach zero without it ends the cash runway.
 - **Monthly budget:** the first forecast year (the current fiscal year) is built month by month
   and its annual column is the sum of its months, so budget and plan cannot disagree. Revenue
   follows last year's H1/H2 split when an interim revenue figure was extracted (cited), and
@@ -198,6 +202,28 @@ uv run python -m agents.forecast senus.json --plan senus_plan.json --out forecas
 | `POST /plan-runs/{id}/forecast/overrides` | Set an input for one year (`"year": "FY2028"`) or all years, with a reason; the forecast is rebuilt |
 | `POST /plan-runs/{id}/stages/{stage}/rerun` | Run a stage again after it failed or went stale (e.g. a driver changed after approval) |
 
+## Scenarios (stage 5)
+
+`fin_engine.scenarios` builds the upside and downside cases from the base case's inputs with
+the same engine, so every case ties and is checked like the base:
+
+- **Base** is the approved forecast (same drivers, same base overrides), number for number.
+- **Upside / downside** move the base inputs by stated, symmetric adjustments in every year:
+  revenue growth ±10 pp, gross margin ±2 pp, operating cost growth ∓5 pp, debtor days ∓10
+  (kept within each input's range). They are labelled `scenario` next to each value. A
+  person's override for that case (one year or all, with a reason) wins over the adjustment,
+  e.g. funding the downside with debt (`equity_funding_share` = 0).
+- **Comparison:** last-year revenue, EBITDA, margin, net income and equity; when EBITDA turns
+  positive; peak funding need split into new equity and debt; when cash falls below the
+  minimum and runs out; the runway. One check per case (all its statement checks pass) and a
+  warning when a case contradicts its name (an upside that needs more funding than the base).
+- **Commentary (agent):** one optional call compares the cases with the same metric-id rule
+  as the forecast, so every figure in it is computed.
+
+Changing the base case goes through the forecast (and makes the scenarios stale); changing a
+case goes through `POST /plan-runs/{id}/scenarios/overrides` with `"scenario": "upside"` or
+`"downside"`, which re-runs only the scenarios.
+
 ## Web app
 
 The Next.js app is a thin backend-for-frontend over the API:
@@ -215,8 +241,10 @@ The Next.js app is a thin backend-for-frontend over the API:
   "model judgement" flag, override with a reason and history) and the forecast (funding need
   and runway tiles, the checked commentary, the inputs per year with their origin, click to
   override one year or all, the integrated statements next to the last actual year, and the
-  12-month budget). A stage is approved from the banner; failed checks have to be accepted
-  explicitly; a failed or stale stage has a "Run again" button.
+  12-month budget) and the scenarios (the three cases side by side, their assumptions, and the
+  chosen case in full with inputs that can be changed for that case only). A stage is approved from the banner; failed checks have to be accepted
+  explicitly; a failed or stale stage has a "Run again" button, and a stage that is next but has
+  not run (approved before it existed) has "Run this stage".
 
 ## Getting started
 

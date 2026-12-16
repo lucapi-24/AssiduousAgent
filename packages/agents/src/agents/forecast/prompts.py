@@ -19,8 +19,8 @@ list, never from your own reading of the metrics.
 - Every number is written as a metric id in braces, exactly as listed: {{M3}}. Never type a \
 digit yourself, except in fiscal years (FY2027) and month names (Jan 2027). Use a metric only \
 for what its name says.
-- Minimum cash and the funding facility are modelling policies: do not present them as \
-problems or outcomes.
+- Minimum cash and the funding (new equity or the debt facility) are modelling policies: do \
+not present them as problems or outcomes.
 - Only use the metrics, inputs and facts given; never use outside knowledge about the company.
 - Name inputs in plain words (revenue growth, minimum cash), never as identifiers.
 - Plain, specific sentences. No headings, no markdown."""

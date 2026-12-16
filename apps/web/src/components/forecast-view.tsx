@@ -59,6 +59,7 @@ const ORIGIN: Record<string, { tone: Tone; label: string }> = {
   driver: { tone: "neutral", label: "driver" },
   default: { tone: "warn", label: "default" },
   override: { tone: "info", label: "override" },
+  scenario: { tone: "good", label: "scenario" },
 };
 
 interface Selected {
@@ -138,6 +139,15 @@ function Tile({ label, value, note }: { label: string; value: string; note?: str
   );
 }
 
+export function fundingMix(funding: ForecastPayload["funding"]): string {
+  const equity = Number(funding.equity_raised ?? 0);
+  const debt = Number(funding.peak_debt ?? 0);
+  if (funding.equity_raised == null || (equity <= 0 && debt <= 0)) return "";
+  if (debt <= 0) return ", as new equity";
+  if (equity <= 0) return ", as debt";
+  return `, ${formatAmount(equity)} as equity`;
+}
+
 function Summary({ payload }: { payload: ForecastPayload }) {
   const { columns, funding } = payload;
   const actual = columns[0];
@@ -162,7 +172,11 @@ function Summary({ payload }: { payload: ForecastPayload }) {
       <Tile
         label="Funding needed"
         value={`${currency}${formatAmount(funding.peak_funding)}`}
-        note={funding.peak_funding_period ? `peak in ${funding.peak_funding_period}` : "none"}
+        note={
+          funding.peak_funding_period
+            ? `peak in ${funding.peak_funding_period}${fundingMix(funding)}`
+            : "none"
+        }
       />
       <Tile
         label="Cash runway"

@@ -2,14 +2,14 @@
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from agents import StageName
 from agents.ingestion import DocumentType, Verification
-from assiduous_api.models import DocumentStatus, RunStatus
+from assiduous_api.models import DocumentStatus, RunStatus, Scenario
 from fin_engine import DriverKey, Line
 from fin_engine.forecast import Input
 
@@ -149,6 +149,12 @@ class ForecastOverrideIn(BaseModel):
     )
     value: Decimal = Field(allow_inf_nan=False, description="Ratios as fractions: 0.25 is 25%")
     reason: str = Field(min_length=3, max_length=2000)
+
+
+class ScenarioOverrideIn(ForecastOverrideIn):
+    scenario: Literal[Scenario.UPSIDE, Scenario.DOWNSIDE] = Field(
+        description="The case to change; the base case is changed through the forecast"
+    )
 
 
 class SourceOut(_FromOrm):

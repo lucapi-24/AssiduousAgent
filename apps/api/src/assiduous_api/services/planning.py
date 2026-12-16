@@ -28,6 +28,8 @@ from agents.forecast import stage_output as forecast_output
 from agents.historicals import HistoricalsResult, build_stage
 from agents.historicals import stage_output as historicals_output
 from agents.llm import StructuredLLM
+from agents.scenarios import run_stage as run_scenarios
+from agents.scenarios import stage_output as scenarios_output
 from assiduous_api.models import (
     AgentEvent,
     Assumption,
@@ -48,12 +50,18 @@ from assiduous_api.models import (
 from assiduous_api.services.consolidation import fact_schema
 from fin_engine import DRIVER_SPECS, DriverKey, Line, Method, Override
 from fin_engine.forecast import Input, check_input
+from fin_engine.scenarios import ScenarioName
 
 log = structlog.get_logger()
 MAX_ERROR_CHARS = 2000
 STAGE_JOB = "run_plan_stage"
 # Stages the worker can run today; later ones are added as they are implemented.
-RUNNABLE = (StageName.HISTORICALS, StageName.ASSUMPTIONS, StageName.FORECAST)
+RUNNABLE = (
+    StageName.HISTORICALS,
+    StageName.ASSUMPTIONS,
+    StageName.FORECAST,
+    StageName.SCENARIOS,
+)
 ALL_YEARS = "all"  # period label of drivers that apply to every forecast year
 
 
@@ -122,6 +130,16 @@ async def forecast_overrides(
     return {
         (Input(o.input), o.year_label): Override(o.value, o.reason, str(o.user_id or "unknown"))
         for o in rows
+    }
+
+
+async def scenario_overrides(
+    session: AsyncSession, plan_run_id: UUID
+) -> dict[ScenarioName, dict[tuple[Input, str | None], Override]]:
+    """Overrides of the upside and downside cases (the base case uses the forecast's)."""
+    return {
+        ScenarioName(s.value): await forecast_overrides(session, plan_run_id, s)
+        for s in (Scenario.UPSIDE, Scenario.DOWNSIDE)
     }
 
 
@@ -242,12 +260,23 @@ async def override_forecast(
     year: str | None,
     value: Decimal,
     reason: str,
+    scenario: Scenario = Scenario.BASE,
 ) -> StageRun:
-    """Record a forecast input for one year (or all) and re-run the forecast with it."""
+    """Record an input for one year (or all) and re-run the stage that uses it.
+
+    Base inputs belong to the forecast (and make the scenarios stale); upside and downside
+    inputs belong to the scenarios stage, which needs an approved forecast.
+    """
     latest = await latest_attempts(session, run.id)
-    assumptions = latest.get(StageName.ASSUMPTIONS)
-    if assumptions is None or assumptions.status is not RunStatus.APPROVED:
-        msg = "Approve the drivers before changing the forecast"
+    needed, stage = (
+        (StageName.ASSUMPTIONS, StageName.FORECAST)
+        if scenario is Scenario.BASE
+        else (StageName.FORECAST, StageName.SCENARIOS)
+    )
+    previous = latest.get(needed)
+    if previous is None or previous.status is not RunStatus.APPROVED:
+        what = "drivers" if needed is StageName.ASSUMPTIONS else "forecast"
+        msg = f"Approve the {what} before changing the {stage.value}"
         raise PlanError(msg)
     try:
         check_input(key, value)
@@ -262,7 +291,7 @@ async def override_forecast(
     session.add(
         ForecastOverride(
             plan_run_id=run.id,
-            scenario=Scenario.BASE,
+            scenario=scenario,
             input=key.value,
             year_label=year,
             value=value,
@@ -270,7 +299,7 @@ async def override_forecast(
             user_id=user.id,
         )
     )
-    return await _new_attempt(session, run, StageName.FORECAST)
+    return await _new_attempt(session, run, stage)
 
 
 async def override_historical(
@@ -451,6 +480,18 @@ async def _execute(
     drivers = await approved_drivers(session, run)
     overrides = await forecast_overrides(session, run.id)
     await event("drivers_loaded", {"drivers": len(drivers), "overrides": len(overrides)})
+    if stage_run.stage is StageName.SCENARIOS:
+        return await _scenarios(
+            session,
+            run,
+            event,
+            historicals=historicals,
+            drivers=drivers,
+            base_overrides=overrides,
+            records=records,
+            llm=llm,
+            configs=configs,
+        )
     forecast = await run_forecast(
         llm, historicals, drivers, records, overrides=overrides, config=configs.forecast
     )
@@ -469,6 +510,48 @@ async def _execute(
         },
     )
     return forecast_output(forecast, records), _check_dicts(f.checks)
+
+
+async def _scenarios(
+    session: AsyncSession,
+    run: PlanRun,
+    event: EventFn,
+    *,
+    historicals: HistoricalsResult,
+    drivers: dict[DriverKey, DriverInput],
+    base_overrides: dict[tuple[Input, str | None], Override],
+    records: Sequence[FactRecord],
+    llm: StructuredLLM,
+    configs: StageConfigs,
+) -> tuple[StageOutput, list[dict[str, Any]]]:
+    by_case = await scenario_overrides(session, run.id)
+    result = await run_scenarios(
+        llm,
+        historicals,
+        drivers,
+        records,
+        base_overrides=base_overrides,
+        scenario_overrides=by_case,
+        config=configs.forecast,
+    )
+    await event(
+        "scenarios_built",
+        {
+            "cases": {
+                name.value: {
+                    "peak_funding": str(case.forecast.funding.peak_funding.quantize(Decimal(1))),
+                    "cash_out_period": case.forecast.funding.cash_out_period,
+                    "checks_failed": sum(not c.passed for c in case.forecast.checks),
+                }
+                for name, case in result.cases.items()
+            },
+            "overrides": {name.value: len(o) for name, o in by_case.items()},
+            "commentary_points": len(result.commentary),
+            "model_calls": len(result.usage),
+        },
+    )
+    output = scenarios_output(result, records)
+    return output, output.payload["checks"]
 
 
 async def run_plan_stage(

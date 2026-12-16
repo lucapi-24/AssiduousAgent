@@ -28,53 +28,12 @@ from fin_engine.forecast import (
     monthly_weights,
     resolve_inputs,
 )
+from fin_engine.testing import SMALL_COMPANY_DRIVERS, small_company_year
 
 FY26 = date(2026, 6, 30)
 D = Decimal
-
-
-def last_year(cash: int = 500, receivables: int = 250, payables: int = 100) -> FiscalYear:
-    """A small company: revenue 1,000, gross margin 80%, cash opex 700, D&A 50."""
-
-    def f(line: Line, amount: int) -> Figure:
-        return Figure(line, FY26, D(amount), f"{line}")
-
-    figures = [
-        f(Line.REVENUE, 1000),
-        f(Line.COST_OF_SALES, -200),
-        f(Line.ADMINISTRATIVE_EXPENSES, -750),  # includes D&A of 50
-        f(Line.DEPRECIATION_AMORTISATION, 50),
-        f(Line.OPERATING_PROFIT, 50),
-        f(Line.FINANCE_COSTS, -10),
-        f(Line.PROFIT_BEFORE_TAX, 40),
-        f(Line.TAX, -10),
-        f(Line.NET_INCOME, 30),
-        f(Line.INTANGIBLE_ASSETS, 300),
-        f(Line.PROPERTY_PLANT_EQUIPMENT, 200),
-        f(Line.TRADE_RECEIVABLES, receivables),
-        f(Line.CASH, cash),
-        f(Line.TOTAL_ASSETS, 500 + receivables + cash),
-        f(Line.TRADE_PAYABLES, payables),
-        f(Line.BORROWINGS_NON_CURRENT, 100),
-        f(Line.SHARE_CAPITAL, 10),
-        f(Line.RETAINED_EARNINGS, 390 + receivables + cash - payables),
-        f(Line.CAPEX, -40),
-        f(Line.CAPITALISED_DEVELOPMENT, -60),
-    ]
-    return build_historicals(figures, [FY26]).years[0]
-
-
-DRIVERS = {
-    DriverKey.REVENUE_GROWTH: D("0.2"),
-    DriverKey.GROSS_MARGIN: D("0.8"),
-    DriverKey.OPEX_GROWTH: D("0.1"),
-    DriverKey.INVESTMENT_TO_REVENUE: D("0.1"),
-    DriverKey.DA_TO_FIXED_ASSETS: D("0.1"),
-    DriverKey.DEBTOR_DAYS: D(73),
-    DriverKey.CREDITOR_DAYS: D(30),
-    DriverKey.TAX_RATE: D("0.25"),
-    DriverKey.FINANCE_COSTS: D(10),
-}
+last_year = small_company_year
+DRIVERS = SMALL_COMPANY_DRIVERS
 
 
 def forecast(drivers=DRIVERS, year: FiscalYear | None = None, **kwargs):  # type: ignore[no-untyped-def]
@@ -144,9 +103,12 @@ def test_h1_share_shapes_the_budget() -> None:
     assert result.passed
 
 
+DEBT = {(Input.EQUITY_FUNDING_SHARE, None): Override(D(0), "fund with debt", "cfo")}
+
+
 def test_cash_shortfalls_draw_a_facility_and_set_the_runway() -> None:
     burning = {**DRIVERS, DriverKey.OPEX_GROWTH: D("0.6"), DriverKey.REVENUE_GROWTH: D(0)}
-    no_buffer = {(Input.MINIMUM_CASH, None): Override(D(0), "no buffer", "cfo")}
+    no_buffer = {**DEBT, (Input.MINIMUM_CASH, None): Override(D(0), "no buffer", "cfo")}
     result, _ = forecast(burning, year=last_year(cash=100), overrides=no_buffer)
     assert result.passed
     funding = result.funding
@@ -181,6 +143,7 @@ def test_a_minimum_cash_buffer_brings_funding_forward_not_the_runway() -> None:
 def test_surpluses_repay_the_facility_and_it_carries_interest() -> None:
     recovering = {**DRIVERS, DriverKey.REVENUE_GROWTH: D("1.0")}
     overrides = {
+        **DEBT,
         (Input.OPEX_GROWTH, "FY2027"): Override(D("1.5"), "launch costs", "cfo"),
         (Input.FUNDING_INTEREST_RATE, None): Override(D("0.1"), "term sheet", "cfo"),
     }
@@ -191,6 +154,37 @@ def test_surpluses_repay_the_facility_and_it_carries_interest() -> None:
     assert any(d < 0 for d in drawn[1:])
     fy28 = result.years[1]
     assert fy28[FLine.FUNDING_INTEREST] == -D("0.1") * result.years[0][FLine.FUNDING_FACILITY]
+
+
+def test_equity_funding_keeps_equity_positive_and_costs_no_interest() -> None:
+    burning = {**DRIVERS, DriverKey.OPEX_GROWTH: D("0.6"), DriverKey.REVENUE_GROWTH: D(0)}
+    year = last_year(cash=100)
+    equity, issues = forecast(burning, year=year)
+    debt, _ = forecast(burning, year=year, overrides=DEBT)
+    assert equity.passed
+    assert debt.passed
+    # The default funds shortfalls with new shares: no facility, no interest.
+    assert any("new equity" in i.message for i in issues)
+    assert all(p[FLine.FUNDING_FACILITY] == 0 for p in equity.years)
+    assert all(p[FLine.FUNDING_INTEREST] == 0 for p in equity.years)
+    last = equity.years[-1]
+    assert last[FLine.NEW_EQUITY] == sum(p[FLine.EQUITY_RAISED] for p in equity.years)
+    assert equity.funding.equity_raised == last[FLine.NEW_EQUITY]
+    assert equity.funding.peak_debt == 0
+    # Same shortfall timing; debt costs interest, so it needs more and leaves less equity.
+    assert equity.funding.first_funding_period == debt.funding.first_funding_period
+    assert debt.funding.peak_funding > equity.funding.peak_funding
+    assert last[FLine.TOTAL_EQUITY] > debt.years[-1][FLine.TOTAL_EQUITY]
+
+
+def test_a_mixed_funding_split_shares_each_shortfall() -> None:
+    burning = {**DRIVERS, DriverKey.OPEX_GROWTH: D("0.6"), DriverKey.REVENUE_GROWTH: D(0)}
+    half = {(Input.EQUITY_FUNDING_SHARE, None): Override(D("0.5"), "half and half", "cfo")}
+    result, _ = forecast(burning, year=last_year(cash=100), overrides=half)
+    assert result.passed
+    first = next(m for m in result.months if m[FLine.EQUITY_RAISED] > 0)
+    assert first[FLine.EQUITY_RAISED] == first[FLine.FUNDING_DRAWN]
+    assert result.funding.peak_funding == result.funding.peak_debt + result.funding.equity_raised
 
 
 def test_overrides_for_one_year_win_over_all_years() -> None:

@@ -23,9 +23,11 @@ Mechanics of each period:
 - lines without a driver (inventories, other receivables and payables, borrowings, leases,
   deferred income, share capital and reserves) are held at their closing value; other operating
   income and exceptional items are not forecast;
-- when cash would fall below ``minimum_cash``, a funding facility is drawn, and later surpluses
-  repay it. Cash never goes negative silently: the facility's peak is the funding need, and the
-  month it is first drawn ends the cash runway.
+- when cash would fall below ``minimum_cash``, the shortfall is funded: ``equity_funding_share``
+  of it is raised as new equity and the rest drawn on a debt facility, which later surpluses
+  repay (equity is not bought back). Cash never goes negative silently: the peak of funding
+  outstanding (facility plus new equity) is the funding need, and the month cash would reach
+  zero without it ends the cash runway.
 
 Sign convention as in the historicals: P&L lines are signed contributions to profit, assets and
 liabilities are positive, equity and cash flows keep their sign.
@@ -59,6 +61,9 @@ FORECAST_YEARS = 5
 # Stated policies used when no one has set the value (both flagged as defaults for review).
 DEFAULT_FUNDING_RATE = Decimal("0.10")  # unsecured growth debt; equity has no interest line
 DEFAULT_BUFFER_MONTHS = 1  # minimum cash: one month of operating costs
+# A loss-making company funds its losses with equity: lenders do not lend against losses, and
+# debt would leave equity negative. Debt is one override away (0%).
+DEFAULT_EQUITY_SHARE = ONE
 
 
 class ForecastError(ValueError):
@@ -79,6 +84,7 @@ class Input(StrEnum):
     FINANCE_COSTS = DriverKey.FINANCE_COSTS.value
     MINIMUM_CASH = "minimum_cash"
     FUNDING_INTEREST_RATE = "funding_interest_rate"
+    EQUITY_FUNDING_SHARE = "equity_funding_share"
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,7 +113,13 @@ INPUT_SPECS: dict[Input, InputSpec] = {
         Decimal(10**12),
     ),
     Input.FUNDING_INTEREST_RATE: InputSpec(
-        Unit.RATIO, "Annual interest on the funding facility", ZERO, ONE
+        Unit.RATIO, "Annual interest on the debt funding facility", ZERO, ONE
+    ),
+    Input.EQUITY_FUNDING_SHARE: InputSpec(
+        Unit.RATIO,
+        "Share of each cash shortfall raised as new equity (100%) rather than debt (0%)",
+        ZERO,
+        ONE,
     ),
 }
 
@@ -116,6 +128,7 @@ class InputOrigin(StrEnum):
     DRIVER = "driver"  # the approved driver of the assumptions stage
     DEFAULT = "default"  # no driver: a stated fallback, flagged for review
     OVERRIDE = "override"  # typed by a person for this forecast
+    SCENARIO = "scenario"  # the base value moved by a scenario's stated adjustment
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,12 +192,13 @@ class FLine(StrEnum):
     LEASE_LIABILITIES = "lease_liabilities"
     DEFERRED_INCOME = "deferred_income"
     OTHER_LIABILITIES = "other_liabilities"
-    FUNDING_FACILITY = "funding_facility"
+    FUNDING_FACILITY = "funding_facility"  # debt drawn to cover shortfalls
     TOTAL_LIABILITIES = "total_liabilities"
     SHARE_CAPITAL = "share_capital"
     SHARE_PREMIUM = "share_premium"
     RETAINED_EARNINGS = "retained_earnings"
     OTHER_RESERVES = "other_reserves"
+    NEW_EQUITY = "new_equity"  # shares issued to cover shortfalls (cumulative)
     TOTAL_EQUITY = "total_equity"
     # Cash flow (indirect)
     CF_NET_INCOME = "cf_net_income"
@@ -195,7 +209,8 @@ class FLine(StrEnum):
     CAPEX = "capex"
     CAPITALISED_DEVELOPMENT = "capitalised_development"
     CASH_FROM_INVESTING = "cash_from_investing"
-    FUNDING_DRAWN = "funding_drawn"  # net of repayments
+    FUNDING_DRAWN = "funding_drawn"  # debt facility, net of repayments
+    EQUITY_RAISED = "equity_raised"
     CASH_FROM_FINANCING = "cash_from_financing"
     NET_CHANGE_IN_CASH = "net_change_in_cash"
     OPENING_CASH = "opening_cash"
@@ -244,6 +259,7 @@ EQUITY = (
     FLine.SHARE_PREMIUM,
     FLine.RETAINED_EARNINGS,
     FLine.OTHER_RESERVES,
+    FLine.NEW_EQUITY,
 )
 _BS: tuple[FLine, ...] = (
     *ASSETS,
@@ -263,6 +279,7 @@ _CF = (
     FLine.CAPITALISED_DEVELOPMENT,
     FLine.CASH_FROM_INVESTING,
     FLine.FUNDING_DRAWN,
+    FLine.EQUITY_RAISED,
     FLine.CASH_FROM_FINANCING,
     FLine.NET_CHANGE_IN_CASH,
     FLine.OPENING_CASH,
@@ -297,11 +314,13 @@ class FundingSummary:
 
     lowest_unfunded_cash: Decimal  # lowest period-end cash had nothing been drawn
     lowest_unfunded_cash_period: str
-    peak_funding: Decimal  # largest facility balance
+    peak_funding: Decimal  # largest funding outstanding: debt facility plus new equity
     peak_funding_period: str | None
-    first_funding_period: str | None  # first period that draws the facility (cash < minimum)
+    first_funding_period: str | None  # first period that needs funding (cash < minimum)
     runway_months: Decimal | None  # months until cash would reach zero; None when it never does
     cash_out_period: str | None = None  # the period in which cash would reach zero
+    equity_raised: Decimal = ZERO  # new equity issued over the forecast
+    peak_debt: Decimal = ZERO  # largest debt facility balance
 
 
 @dataclass(frozen=True, slots=True)
@@ -364,7 +383,12 @@ def _fallbacks(actual: FiscalYear, drivers: Mapping[DriverKey, Decimal]) -> dict
         ),
         Input.FUNDING_INTEREST_RATE: _Fallback(
             DEFAULT_FUNDING_RATE,
-            "Policy: the funding need costs 10% a year until financing terms are set",
+            "Policy: debt funding costs 10% a year until financing terms are set",
+            Severity.INFO,
+        ),
+        Input.EQUITY_FUNDING_SHARE: _Fallback(
+            DEFAULT_EQUITY_SHARE,
+            "Policy: shortfalls are funded with new equity; set 0% to fund them with debt",
             Severity.INFO,
         ),
     }
@@ -498,6 +522,7 @@ class _Rates:
     tax: Decimal
     minimum_cash: Decimal
     funding_rate: Decimal
+    equity_share: Decimal
 
 
 def _rates(inputs: ForecastInputs, year: int) -> _Rates:
@@ -508,6 +533,7 @@ def _rates(inputs: ForecastInputs, year: int) -> _Rates:
         tax=inputs.at(Input.TAX_RATE, year),
         minimum_cash=inputs.at(Input.MINIMUM_CASH, year),
         funding_rate=inputs.at(Input.FUNDING_INTEREST_RATE, year),
+        equity_share=inputs.at(Input.EQUITY_FUNDING_SHARE, year),
     )
 
 
@@ -564,11 +590,16 @@ def _step(opening: Mapping[FLine, Decimal], f: _Flows, r: _Rates) -> dict[FLine,
     before_funding = opening_cash + cfo + cfi
     facility = v[FLine.FUNDING_FACILITY]
     if before_funding < r.minimum_cash:
-        drawn = r.minimum_cash - before_funding
+        shortfall = r.minimum_cash - before_funding
+        equity = r.equity_share * shortfall
+        drawn = shortfall - equity
     else:
-        drawn = -min(facility, before_funding - r.minimum_cash)  # repay from the surplus
+        equity = ZERO
+        drawn = -min(facility, before_funding - r.minimum_cash)  # repay debt from the surplus
+    financing = drawn + equity
     v[FLine.FUNDING_FACILITY] = facility + drawn
-    v[FLine.CASH] = before_funding + drawn
+    v[FLine.NEW_EQUITY] += equity
+    v[FLine.CASH] = before_funding + financing
     v[FLine.RETAINED_EARNINGS] += net_income
     v.update(
         {
@@ -581,10 +612,11 @@ def _step(opening: Mapping[FLine, Decimal], f: _Flows, r: _Rates) -> dict[FLine,
             FLine.CAPITALISED_DEVELOPMENT: -f.capitalised_development,
             FLine.CASH_FROM_INVESTING: cfi,
             FLine.FUNDING_DRAWN: drawn,
-            FLine.CASH_FROM_FINANCING: drawn,
-            FLine.NET_CHANGE_IN_CASH: cfo + cfi + drawn,
+            FLine.EQUITY_RAISED: equity,
+            FLine.CASH_FROM_FINANCING: financing,
+            FLine.NET_CHANGE_IN_CASH: cfo + cfi + financing,
             FLine.OPENING_CASH: opening_cash,
-            FLine.CLOSING_CASH: opening_cash + cfo + cfi + drawn,
+            FLine.CLOSING_CASH: opening_cash + cfo + cfi + financing,
             FLine.FREE_CASH_FLOW: cfo + cfi,
             FLine.CASH_BEFORE_FUNDING: before_funding,
         }
@@ -650,6 +682,7 @@ def actual_period(year: FiscalYear) -> ForecastPeriod:
         FLine.DEFERRED_INCOME: g(Line.DEFERRED_INCOME),
         FLine.OTHER_LIABILITIES: g(Line.OTHER_LIABILITIES),
         FLine.FUNDING_FACILITY: ZERO,
+        FLine.NEW_EQUITY: ZERO,
         FLine.SHARE_CAPITAL: g(Line.SHARE_CAPITAL),
         FLine.SHARE_PREMIUM: g(Line.SHARE_PREMIUM),
         FLine.RETAINED_EARNINGS: g(Line.RETAINED_EARNINGS),
@@ -761,7 +794,9 @@ def _aggregate(label: str, months: Sequence[ForecastPeriod]) -> ForecastPeriod:
         else:
             values[line] = sum((m[line] for m in months), ZERO)
     # Cash before funding for the year: what cash would be had nothing been drawn all year.
-    values[FLine.CASH_BEFORE_FUNDING] = last[FLine.CASH] - values[FLine.FUNDING_DRAWN]
+    values[FLine.CASH_BEFORE_FUNDING] = (
+        last[FLine.CASH] - values[FLine.FUNDING_DRAWN] - values[FLine.EQUITY_RAISED]
+    )
     return ForecastPeriod(label, first.start, last.end, values)
 
 
@@ -844,11 +879,16 @@ def build_forecast(
             if funding.cash_out_period and funding.cash_out_period != funding.first_funding_period
             else ""
         )
+        split = (
+            f" ({funding.equity_raised:,.0f} as new equity)"
+            if funding.equity_raised > TOLERANCE
+            else ""
+        )
         issues.append(
             Issue(
                 Severity.WARNING,
                 f"Cash falls below the minimum in {funding.first_funding_period}{out}: the plan "
-                f"needs up to {funding.peak_funding:,.0f} of funding",
+                f"needs up to {funding.peak_funding:,.0f} of funding{split}",
             )
         )
     return Forecast(
@@ -931,15 +971,26 @@ def funding_summary(
 ) -> FundingSummary:
     """Runway and funding need over the budget months and the annual years after them.
 
-    The facility is sized to keep the minimum cash; the runway is how long the cash would last
-    without it: months until the unfunded balance reaches zero, at an even burn within the
-    period that crosses (monthly in the budget year, yearly after it).
+    Funding (debt and new equity) is sized to keep the minimum cash; the runway is how long the
+    cash would last without it: months until the unfunded balance reaches zero, at an even burn
+    within the period that crosses (monthly in the budget year, yearly after it).
     """
     periods = [*months, *later_years]
-    unfunded = [p[FLine.CASH] - p[FLine.FUNDING_FACILITY] for p in periods]
+
+    def outstanding(p: ForecastPeriod) -> Decimal:
+        return p[FLine.FUNDING_FACILITY] + p[FLine.NEW_EQUITY]
+
+    unfunded = [p[FLine.CASH] - outstanding(p) for p in periods]
     low = min(range(len(periods)), key=unfunded.__getitem__)
-    peak = max(periods, key=lambda p: p[FLine.FUNDING_FACILITY])
-    first = next((i for i, p in enumerate(periods) if p[FLine.FUNDING_DRAWN] > 0), None)
+    peak = max(periods, key=outstanding)
+    first = next(
+        (
+            i
+            for i, p in enumerate(periods)
+            if p[FLine.FUNDING_DRAWN] > 0 or p[FLine.EQUITY_RAISED] > 0
+        ),
+        None,
+    )
     runway: Decimal | None = None
     out = next((i for i, cash in enumerate(unfunded) if cash < 0), None)
     if out is not None:
@@ -952,11 +1003,13 @@ def funding_summary(
     return FundingSummary(
         lowest_unfunded_cash=unfunded[low],
         lowest_unfunded_cash_period=periods[low].label,
-        peak_funding=peak[FLine.FUNDING_FACILITY],
-        peak_funding_period=peak.label if peak[FLine.FUNDING_FACILITY] > 0 else None,
+        peak_funding=outstanding(peak),
+        peak_funding_period=peak.label if outstanding(peak) > 0 else None,
         first_funding_period=periods[first].label if first is not None else None,
         runway_months=runway,
         cash_out_period=periods[out].label if out is not None else None,
+        equity_raised=periods[-1][FLine.NEW_EQUITY],
+        peak_debt=max(p[FLine.FUNDING_FACILITY] for p in periods),
     )
 
 
