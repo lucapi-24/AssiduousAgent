@@ -39,8 +39,16 @@ from decimal import Decimal
 from enum import StrEnum
 
 from fin_engine.checks import CheckResult
-from fin_engine.drivers import DRIVER_SPECS, DriverKey, Unit
-from fin_engine.historicals import FiscalYear, Issue, Line, Override, Severity, fiscal_label
+from fin_engine.drivers import DRIVER_SPECS, PLAUSIBLE_DAYS, DriverKey, Unit
+from fin_engine.historicals import (
+    FiscalYear,
+    Issue,
+    Line,
+    Override,
+    Severity,
+    fiscal_label,
+    show,
+)
 from fin_engine.kpis import DAYS_IN_YEAR, Kpi, year_kpis
 from fin_engine.money import TOLERANCE
 
@@ -48,6 +56,9 @@ ZERO = Decimal(0)
 ONE = Decimal(1)
 MONTHS = 12
 FORECAST_YEARS = 5
+# Stated policies used when no one has set the value (both flagged as defaults for review).
+DEFAULT_FUNDING_RATE = Decimal("0.10")  # unsecured growth debt; equity has no interest line
+DEFAULT_BUFFER_MONTHS = 1  # minimum cash: one month of operating costs
 
 
 class ForecastError(ValueError):
@@ -320,6 +331,12 @@ class _Fallback:
 def _fallbacks(actual: FiscalYear, drivers: Mapping[DriverKey, Decimal]) -> dict[Input, _Fallback]:
     kpis = year_kpis(actual, None).values
     growth = drivers.get(DriverKey.REVENUE_GROWTH, ZERO)
+    costs = -(
+        actual.value(Line.COST_OF_SALES)
+        + actual.value(Line.DISTRIBUTION_COSTS)
+        + actual.value(Line.ADMINISTRATIVE_EXPENSES)
+    )
+    monthly_costs = max(costs, ZERO) / MONTHS
 
     def from_kpi(kpi: Kpi, default: Decimal, what: str) -> _Fallback:
         value = kpis.get(kpi)
@@ -340,13 +357,13 @@ def _fallbacks(actual: FiscalYear, drivers: Mapping[DriverKey, Decimal]) -> dict
             abs(actual.value(Line.FINANCE_COSTS)), f"No driver: {actual.label} amount kept"
         ),
         Input.MINIMUM_CASH: _Fallback(
-            ZERO,
-            "Policy: funding keeps cash at or above zero; set a buffer to size it prudently",
+            (monthly_costs * DEFAULT_BUFFER_MONTHS).quantize(ONE),
+            f"Policy: keep one month of {actual.label} operating costs as a cash buffer",
             Severity.INFO,
         ),
         Input.FUNDING_INTEREST_RATE: _Fallback(
-            ZERO,
-            "Policy: the funding need is shown at 0% until financing terms are set",
+            DEFAULT_FUNDING_RATE,
+            "Policy: the funding need costs 10% a year until financing terms are set",
             Severity.INFO,
         ),
     }
@@ -659,11 +676,14 @@ def actual_period(year: FiscalYear) -> ForecastPeriod:
 
 
 def _investment_mix(actual: ForecastPeriod) -> Decimal:
-    """Share of investment that is capitalised development, from the last actual year."""
+    """Share of investment that goes to intangible assets.
+
+    The cash flow split is used when both lines were reported; otherwise the balance sheet mix
+    of fixed assets, since a single "capex" line often includes intangible purchases.
+    """
     capex, development = -actual[FLine.CAPEX], -actual[FLine.CAPITALISED_DEVELOPMENT]
-    total = capex + development
-    if total > 0:
-        return development / total
+    if capex > 0 and development > 0:
+        return development / (capex + development)
     fixed = actual[FLine.INTANGIBLE_ASSETS] + actual[FLine.PROPERTY_PLANT_EQUIPMENT]
     return actual[FLine.INTANGIBLE_ASSETS] / fixed if fixed else ZERO
 
@@ -744,11 +764,55 @@ def _aggregate(label: str, months: Sequence[ForecastPeriod]) -> ForecastPeriod:
     return ForecastPeriod(label, first.start, last.end, values)
 
 
+def _trade_terms_opening(
+    actual: ForecastPeriod, inputs: ForecastInputs
+) -> tuple[ForecastPeriod, list[Issue]]:
+    """Move the part of trade balances beyond normal terms to "other", where it stays flat.
+
+    A trade balance of more than ``PLAUSIBLE_DAYS`` of activity usually holds other items
+    (accruals, deferred consideration, grants). Scaling it with revenue or costs would invent
+    cash; dropping it to the driver's days would pay it out in the first month. The trade part
+    at the first year's days moves with activity; the rest is kept as it is.
+    """
+    revenue = actual[FLine.REVENUE]
+    costs = (
+        -(actual[FLine.COST_OF_SALES] + actual[FLine.OPERATING_COSTS])
+        - actual[FLine.DEPRECIATION_AMORTISATION]
+    )
+    moves = (
+        (FLine.TRADE_RECEIVABLES, FLine.OTHER_RECEIVABLES, revenue, Input.DEBTOR_DAYS),
+        (FLine.TRADE_PAYABLES, FLine.OTHER_PAYABLES, costs, Input.CREDITOR_DAYS),
+    )
+    values = dict(actual.values)
+    issues: list[Issue] = []
+    for trade, other, activity, days_input in moves:
+        balance = values.get(trade, ZERO)
+        if activity <= 0 or balance <= 0:
+            continue
+        days = balance / activity * DAYS_IN_YEAR
+        terms = inputs.at(days_input, 0)
+        if days <= PLAUSIBLE_DAYS or days <= terms:
+            continue
+        kept = (terms / DAYS_IN_YEAR * activity).quantize(ONE)
+        values[trade], values[other] = kept, values.get(other, ZERO) + balance - kept
+        issues.append(
+            Issue(
+                Severity.INFO,
+                f"{actual.label} {trade} of {show(balance)} is {days:.0f} days, beyond trade "
+                f"terms: {show(balance - kept)} kept flat as {other}, {show(kept)} moves with "
+                "activity",
+            )
+        )
+    if not issues:
+        return actual, issues
+    return ForecastPeriod(actual.label, actual.start, actual.end, values), issues
+
+
 def build_forecast(
     actual_year: FiscalYear, inputs: ForecastInputs, *, tolerance: Decimal = TOLERANCE
 ) -> Forecast:
     """An integrated forecast for ``inputs.years`` from the closing position of ``actual_year``."""
-    actual = actual_period(actual_year)
+    actual, opening_issues = _trade_terms_opening(actual_period(actual_year), inputs)
     mix = _investment_mix(actual)
     ends = forecast_year_ends(actual.end, len(inputs.years))
 
@@ -765,9 +829,12 @@ def build_forecast(
 
     checks = _checks(actual, years, months, tolerance)
     issues = [
-        Issue(Severity.ERROR, f"{c.name} fails by {c.difference:,.2f}: {c.detail}")
-        for c in checks
-        if not c.passed
+        *opening_issues,
+        *(
+            Issue(Severity.ERROR, f"{c.name} fails by {c.difference:,.2f}: {c.detail}")
+            for c in checks
+            if not c.passed
+        ),
     ]
     funding = funding_summary(months, years[1:], inputs)
     if funding.first_funding_period is not None:

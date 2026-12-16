@@ -18,6 +18,13 @@ from fin_engine.kpis import KPI_INPUTS, Kpi, YearKpis
 
 # A ratio that moved by more than this between the last two years is flagged for review.
 VOLATILITY_THRESHOLD = Decimal("0.5")
+# Investment above this share of revenue, or one that jumped between years, is treated as a
+# one-off (an acquisition, a platform build): repeating it every year would invent a business.
+INVESTMENT_OUTLIER = Decimal(1)
+# Working-capital days outside this range are rarely trade terms: the balance usually holds
+# other items (accruals, deferred consideration, grants), so it is not scaled with activity.
+PLAUSIBLE_DAYS = Decimal(120)
+POLICY_DAYS = Decimal(60)
 
 
 class DriverKey(StrEnum):
@@ -196,18 +203,65 @@ def baseline_drivers(historicals: Historicals, kpis: Sequence[YearKpis]) -> list
                     f"Moved from {_fmt(key, prior_value)} to {_fmt(key, value)} in one year; "
                     "check whether the latest year is representative"
                 )
-        drivers.append(
-            Driver(
-                key=key,
-                value=value,
-                method=Method.HISTORICAL,
-                rationale=rationale,
-                sources=_sources([y for y in cited_years if y], lines),
-                basis=tuple(y.label for y in cited_years if y),
-                warnings=tuple(warnings),
-            )
+        driver = Driver(
+            key=key,
+            value=value,
+            method=Method.HISTORICAL,
+            rationale=rationale,
+            sources=_sources([y for y in cited_years if y], lines),
+            basis=tuple(y.label for y in cited_years if y),
+            warnings=tuple(warnings),
         )
+        drivers.append(_sanity(driver, year, prior, prior_value))
     return drivers
+
+
+def _sanity(
+    driver: Driver, year: FiscalYear, prior: FiscalYear | None, prior_value: Decimal | None
+) -> Driver:
+    """Replace a historical value that cannot be a recurring rate; the raw value stays visible.
+
+    The result is still ``historical`` (computed from the statements) but carries the raw value
+    as its baseline and a warning, so the reviewer sees both and can override either way.
+    """
+    key, raw = driver.key, driver.value
+    if key is DriverKey.INVESTMENT_TO_REVENUE:
+        one_off = raw > INVESTMENT_OUTLIER or (
+            prior_value is not None and _volatile(raw, prior_value) and raw > prior_value
+        )
+        revenue = year.get(Line.REVENUE)
+        da = year.get(Line.DEPRECIATION_AMORTISATION)
+        if not one_off or not revenue or da is None:
+            return driver
+        value = abs(da) / revenue
+        why = (
+            f"{year.label} investment of {_fmt(key, raw)} of revenue looks one-off"
+            + (f" ({prior.label}: {_fmt(key, prior_value)})" if prior and prior_value else "")
+            + f"; held at the depreciation and amortisation level ({_fmt(key, value)}), "
+            "which keeps the asset base"
+        )
+        lines: tuple[Line, ...] = (Line.DEPRECIATION_AMORTISATION, Line.REVENUE)
+    elif key in {DriverKey.DEBTOR_DAYS, DriverKey.CREDITOR_DAYS}:
+        if raw <= PLAUSIBLE_DAYS:
+            return driver
+        usable_prior = prior_value is not None and prior_value <= PLAUSIBLE_DAYS
+        value = prior_value if usable_prior and prior_value is not None else POLICY_DAYS
+        source = f"{prior.label} value" if usable_prior and prior else "60 days, a common term"
+        why = (
+            f"{_fmt(key, raw)} in {year.label} is beyond normal trade terms (the balance likely "
+            f"includes other items); {source} used instead"
+        )
+        lines = ()
+    else:
+        return driver
+    return replace(
+        driver,
+        value=value,
+        rationale=why,
+        sources=tuple(dict.fromkeys((*driver.sources, *_sources([year], lines)))),
+        baseline=raw,
+        warnings=(*driver.warnings, f"{why}; review"),
+    )
 
 
 def _value_at(

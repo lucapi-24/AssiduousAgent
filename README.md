@@ -122,7 +122,10 @@ fiscal years from the verified facts of every document:
 1. Baseline drivers are computed from the historicals (`fin_engine.drivers`): revenue growth,
    gross margin, opex growth, investment / revenue, D&A rate, debtor and creditor days, tax rate,
    finance costs, and customers and headcount when reported. Each cites the facts behind the
-   lines it uses, and big year-on-year swings are flagged.
+   lines it uses, and big year-on-year swings are flagged. Values that cannot be a recurring
+   rate are replaced, with the raw value kept as the baseline and a warning: investment above
+   100% of revenue, or one that jumped, is held at the D&A level (Senus FY2026: 260%, the
+   Loamin year, becomes 18%); debtor or creditor days above 120 use the prior year or 60 days.
 2. One model call reviews them against the narrative evidence (guidance, targets, one-offs,
    KPIs) and proposes changes and risks, citing evidence ids.
 3. Code validates each proposal (known driver, number within bounds, cited facts exist and their
@@ -158,12 +161,15 @@ years from the closing balance sheet of the last historical year. No LLM touches
 
 - **Inputs:** one value per year for each input: a person's override for that year (or for all
   years), else the approved driver, else a stated fallback shown as `default` for review.
-  Two policies complete them: `minimum_cash` (cash buffer) and `funding_interest_rate`.
+  Two policies complete them: `minimum_cash` (default: one month of operating costs) and
+  `funding_interest_rate` (default 10%), both shown as `default` until someone sets them.
 - **Mechanics:** revenue grows at `revenue_growth`; cost of sales from `gross_margin`; cash
   operating costs (excluding D&A) grow at `opex_growth`; investment is
-  `investment_to_revenue` × revenue in last year's capex / capitalised-development mix; D&A is
+  `investment_to_revenue` × revenue, split between intangibles and PP&E as last year's cash
+  flow did (or, when only one line was reported, as the balance sheet does); D&A is
   `da_to_fixed_assets` × opening fixed assets; receivables and payables follow debtor and
-  creditor days on trailing-twelve-month revenue and costs; tax is `tax_rate` × PBT (a credit
+  creditor days on trailing-twelve-month revenue and costs (a trade balance above 120 days is
+  not trade terms: the excess is kept flat as other receivables/payables); tax is `tax_rate` × PBT (a credit
   on losses when the historical rate is a credit); lines without a driver are held flat.
 - **Funding:** cash never goes negative silently. When cash would fall below `minimum_cash` a
   funding facility is drawn and later surpluses repay it; its interest is charged on the

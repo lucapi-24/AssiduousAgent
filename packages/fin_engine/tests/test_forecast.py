@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 
@@ -145,7 +146,8 @@ def test_h1_share_shapes_the_budget() -> None:
 
 def test_cash_shortfalls_draw_a_facility_and_set_the_runway() -> None:
     burning = {**DRIVERS, DriverKey.OPEX_GROWTH: D("0.6"), DriverKey.REVENUE_GROWTH: D(0)}
-    result, _ = forecast(burning, year=last_year(cash=100))
+    no_buffer = {(Input.MINIMUM_CASH, None): Override(D(0), "no buffer", "cfo")}
+    result, _ = forecast(burning, year=last_year(cash=100), overrides=no_buffer)
     assert result.passed
     funding = result.funding
     assert funding.first_funding_period is not None
@@ -160,9 +162,12 @@ def test_cash_shortfalls_draw_a_facility_and_set_the_runway() -> None:
 
 def test_a_minimum_cash_buffer_brings_funding_forward() -> None:
     burning = {**DRIVERS, DriverKey.OPEX_GROWTH: D("0.6")}
-    plain, _ = forecast(burning)
+    free = {(Input.FUNDING_INTEREST_RATE, None): Override(D(0), "isolate the buffer", "cfo")}
+    no_buffer = {**free, (Input.MINIMUM_CASH, None): Override(D(0), "no buffer", "cfo")}
+    plain, _ = forecast(burning, overrides=no_buffer)
     buffered, _ = forecast(
-        burning, overrides={(Input.MINIMUM_CASH, None): Override(D(300), "covenant", "cfo")}
+        burning,
+        overrides={**free, (Input.MINIMUM_CASH, None): Override(D(300), "covenant", "cfo")},
     )
     assert buffered.funding.peak_funding == plain.funding.peak_funding + 300
     assert buffered.funding.runway_months is not None
@@ -254,3 +259,35 @@ def test_any_drivers_give_statements_that_tie(drivers: dict[DriverKey, Decimal],
     result, _ = forecast(drivers, year=last_year(cash=cash))
     assert result.passed, [c.detail for c in result.checks if not c.passed]
     assert all(p[FLine.CASH] >= -D("1e-9") for p in (*result.months, *result.years))
+
+
+def test_defaults_keep_a_month_of_costs_and_charge_interest() -> None:
+    result, issues = forecast()
+    inputs = result.inputs.values
+    assert inputs[Input.MINIMUM_CASH][0].value == D(79)  # (200 + 750) / 12
+    assert inputs[Input.MINIMUM_CASH][0].origin is InputOrigin.DEFAULT
+    assert inputs[Input.FUNDING_INTEREST_RATE][0].value == D("0.10")
+    assert any("one month" in i.message for i in issues)
+
+
+def test_trade_balances_beyond_terms_are_kept_flat_as_other() -> None:
+    # Payables of 500 on costs of 950 are 192 days: not trade terms.
+    result, _ = forecast(year=last_year(payables=500))
+    assert result.passed
+    kept = (D(30) / 365 * D(950)).quantize(D(1))
+    assert result.actual[FLine.TRADE_PAYABLES] == kept
+    assert result.actual[FLine.OTHER_PAYABLES] == 500 - kept
+    assert all(y[FLine.OTHER_PAYABLES] == 500 - kept for y in result.years)
+    # No invented inflow, and no payout of the whole balance in the first month.
+    assert abs(result.months[0][FLine.CHANGE_IN_PAYABLES]) < 10
+    assert any("beyond trade terms" in i.message for i in result.issues)
+
+
+def test_a_single_capex_line_is_split_by_the_balance_sheet_mix() -> None:
+    year = last_year()
+    lines = {k: v for k, v in year.lines.items() if k is not Line.CAPITALISED_DEVELOPMENT}
+    result, _ = forecast(year=replace(year, lines=lines))
+    fy27 = result.years[0]
+    investment = fy27[FLine.CAPEX] + fy27[FLine.CAPITALISED_DEVELOPMENT]
+    # Intangibles are 300 of the 500 fixed assets.
+    assert abs(fy27[FLine.CAPITALISED_DEVELOPMENT] - investment * D("0.6")) < D("1e-9")

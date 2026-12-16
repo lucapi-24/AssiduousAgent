@@ -94,3 +94,32 @@ def test_override_needs_a_reason(history: tuple) -> None:  # type: ignore[type-a
     assert updated.sources == growth.sources
     with pytest.raises(ValueError, match="reason"):
         apply_override(growth, Override(Decimal("0.3"), " ", "cfo"))
+
+
+def test_one_off_investment_is_held_at_the_depreciation_level(history: tuple) -> None:  # type: ignore[type-arg]
+    h, kpis = history
+    investment = {d.key: d for d in baseline_drivers(h, kpis)}[DriverKey.INVESTMENT_TO_REVENUE]
+    assert investment.baseline == Decimal("0.5")  # FY2026: 500 on revenue of 1,000
+    assert investment.value == Decimal("0.01")  # D&A of 10 on revenue of 1,000
+    assert investment.method is Method.HISTORICAL
+    assert "looks one-off" in investment.rationale
+    assert "depreciation_amortisation-2026" in investment.sources
+
+
+def test_days_beyond_trade_terms_fall_back_to_the_prior_year_or_a_policy() -> None:
+    def history(fy25_receivables: int) -> tuple:  # type: ignore[type-arg]
+        figures = [*year(FY25, 800, -900, 500, -8), *year(FY26, 1000, -1100, 240, -8)]
+        figures = [f for f in figures if f.line is not Line.TRADE_RECEIVABLES]
+        figures += [
+            Figure(Line.TRADE_RECEIVABLES, FY25, Decimal(fy25_receivables), "tr-2025"),
+            Figure(Line.TRADE_RECEIVABLES, FY26, Decimal(500), "tr-2026"),  # 182 days
+        ]
+        h = build_historicals(figures, [FY25, FY26])
+        return h, compute_kpis(h)
+
+    prior_ok = {d.key: d for d in baseline_drivers(*history(100))}[DriverKey.DEBTOR_DAYS]
+    assert prior_ok.value == Decimal(100) / 800 * 365  # FY2025: 46 days
+    assert prior_ok.baseline == Decimal("182.5")
+    assert prior_ok.warnings
+    neither = {d.key: d for d in baseline_drivers(*history(400))}[DriverKey.DEBTOR_DAYS]
+    assert neither.value == Decimal(60)
