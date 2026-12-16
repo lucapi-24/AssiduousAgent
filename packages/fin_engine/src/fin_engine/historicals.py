@@ -207,6 +207,9 @@ class Identity:
     parts: tuple[tuple[Line, int], ...]
     derive: Line | None = None  # the part that may be derived when it is missing
     plug: Line | None = None  # closes a gap with a visible "other" line; None makes it a check
+    # A part some companies report the total before (e.g. "operating loss" before exceptional
+    # items, which come next as a separate line). If the gap is exactly that part, it is added.
+    reported_before: Line | None = None
 
 
 def _sum_of(*lines: Line) -> tuple[tuple[Line, int], ...]:
@@ -232,6 +235,7 @@ IDENTITIES: tuple[Identity, ...] = (
             L.EXCEPTIONAL_ITEMS,
         ),
         plug=L.OTHER_OPERATING_ITEMS,
+        reported_before=L.EXCEPTIONAL_ITEMS,
     ),
     Identity(
         "profit_before_tax_ties",
@@ -581,6 +585,8 @@ class _YearSolver:
             if known:
                 self._check(identity, True, diff, total.amount, parts_sum)
             return
+        if self._reported_before(identity, total, diff, all_sources):
+            return
         if identity.derive is not None and identity.derive not in self.resolved:
             coef = dict(identity.parts)[identity.derive]
             self.resolved[identity.derive] = LineValue(diff * coef, Origin.DERIVED, all_sources)
@@ -610,6 +616,36 @@ class _YearSolver:
             )
         )
 
+    def _reported_before(
+        self, identity: Identity, total: LineValue, diff: Decimal, sources: tuple[str, ...]
+    ) -> bool:
+        """Read the total as reported before ``identity.reported_before`` when that closes it."""
+        part = identity.reported_before
+        value = self.resolved.get(part) if part is not None else None
+        if part is None or value is None or value.amount == ZERO:
+            return False
+        coef = dict(identity.parts)[part]
+        if abs(diff + coef * value.amount) > self.tolerance:
+            return False
+        amount = total.amount + coef * value.amount
+        self.resolved[identity.total] = LineValue(
+            amount,
+            Origin.COMPUTED,
+            sources,
+            f"reported {show(total.amount)} is before {part}; {part} added",
+        )
+        self.issues.append(
+            Issue(
+                Severity.INFO,
+                f"{identity.total} reported before {part} ({show(total.amount)}); "
+                f"{part} of {show(value.amount)} added: {show(amount)}",
+                self.label,
+                identity.total,
+            )
+        )
+        self._check(identity, True, ZERO, amount, amount)
+        return True
+
     def _check(
         self, identity: Identity, passed: bool, diff: Decimal, total: Decimal, parts: Decimal
     ) -> None:
@@ -618,7 +654,7 @@ class _YearSolver:
                 name=identity.name,
                 passed=passed,
                 difference=diff,
-                detail=f"{self.label}: {identity.total} {total} vs parts {parts}",
+                detail=f"{self.label}: {identity.total} {show(total)} vs parts {show(parts)}",
             )
         )
 
@@ -713,10 +749,20 @@ def _completeness_issues(year: FiscalYear) -> list[Issue]:
         StatementKind.BALANCE_SHEET: "balance sheet",
         StatementKind.CASH_FLOW: "cash flow statement",
     }
+    missing = [name for kind, name in names.items() if not year.has_statement(kind)]
+    if len(missing) == len(names):
+        # A year no document covers (e.g. the oldest of three when only one annual report,
+        # with one year of comparatives, was uploaded): a gap in the inputs, not in the model.
+        return [
+            Issue(
+                Severity.WARNING,
+                f"No statements for {year.label} in the documents: upload a report that covers it "
+                "(e.g. the following year's annual report, which has it as comparatives)",
+                year.label,
+            )
+        ]
     return [
-        Issue(Severity.ERROR, f"No {name} found in the documents", year.label)
-        for kind, name in names.items()
-        if not year.has_statement(kind)
+        Issue(Severity.ERROR, f"No {name} found in the documents", year.label) for name in missing
     ]
 
 
@@ -732,8 +778,8 @@ def _opening_cash_checks(years: Sequence[FiscalYear], tolerance: Decimal) -> lis
                 name="opening_cash_matches_prior_year",
                 passed=abs(diff) <= tolerance,
                 difference=diff,
-                detail=f"{year.label}: opening cash {opening.amount} vs {prior.label} cash "
-                f"{closing.amount}",
+                detail=f"{year.label}: opening cash {show(opening.amount)} vs {prior.label} cash "
+                f"{show(closing.amount)}",
             )
         )
     return results

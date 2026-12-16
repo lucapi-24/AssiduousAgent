@@ -131,6 +131,36 @@ def test_identity_picks_the_candidate_that_ties() -> None:
     assert h.passed
 
 
+def test_operating_profit_reported_before_exceptional_items() -> None:
+    # Only "operating loss" before exceptional items was extracted, not the line after them.
+    figures = [
+        fig(Line.GROSS_PROFIT, 700),
+        fig(Line.ADMINISTRATIVE_EXPENSES, -500),
+        fig(Line.OPERATING_PROFIT, 200),
+        fig(Line.EXCEPTIONAL_ITEMS, -50),
+        fig(Line.FINANCE_COSTS, -20),
+        fig(Line.TAX, -30),
+        fig(Line.NET_INCOME, 100),
+    ]
+    h = build_historicals(figures, [FY26])
+    year = h.years[0]
+    assert year.get(Line.OPERATING_PROFIT) == Decimal(150)
+    assert year.lines[Line.OPERATING_PROFIT].origin is Origin.COMPUTED
+    assert Line.OTHER_OPERATING_ITEMS not in year.lines  # no plug cancelling the exceptional
+    assert year.get(Line.PROFIT_BEFORE_TAX) == Decimal(130)
+    assert h.passed
+    assert any(
+        i.severity is Severity.INFO and "before exceptional_items" in i.message for i in h.issues
+    )
+
+
+def test_year_without_any_statement_is_a_missing_input_warning() -> None:
+    h = build_historicals([*pnl(FY26), *balance_sheet(FY26), *cash_flow(FY26)], [FY25, FY26])
+    fy25 = [i for i in h.issues if i.period == "FY2025"]
+    assert [i.severity for i in fy25] == [Severity.WARNING]
+    assert "No statements for FY2025" in fy25[0].message
+
+
 def test_tax_sign_is_reversed_when_that_makes_net_income_tie() -> None:
     figures = [
         fig(Line.PROFIT_BEFORE_TAX, 180),
@@ -169,9 +199,10 @@ def test_opening_cash_fills_the_prior_year_and_is_checked() -> None:
     assert prior.lines[Line.CASH].origin is Origin.DERIVED
     assert Line.TOTAL_ASSETS not in prior.lines  # no subtotal from carried-over figures only
     assert not prior.complete
-    assert {i.message for i in h.issues if i.period == "FY2025"} >= {
-        "No income statement found in the documents"
-    }
+    # Only a carried-over cash figure: the year counts as not covered by the documents.
+    assert any(
+        i.period == "FY2025" and i.message.startswith("No statements for FY2025") for i in h.issues
+    )
 
 
 def test_opening_cash_mismatch_with_prior_year_fails() -> None:

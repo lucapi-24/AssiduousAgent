@@ -8,7 +8,7 @@ import pytest
 
 from agents.facts import FactRecord, annual_year_ends, load_report, to_figures
 from agents.historicals import NoAnnualFiguresError, build_stage, payload, stage_output
-from fin_engine import Line, Origin, Override
+from fin_engine import Line, Origin, Override, Severity
 
 REPORT = Path(__file__).parent / "fixtures" / "senus_annual_report_fy2026.json"
 
@@ -56,7 +56,9 @@ def test_missing_year_is_reported_not_invented(records: list[FactRecord]) -> Non
     fy24 = h.year("FY2024")
     assert set(fy24.lines) == {Line.CASH}  # carried from FY2025 opening cash
     assert not fy24.complete
-    assert any(i.period == "FY2024" and "income statement" in i.message for i in h.issues)
+    fy24_issues = [i for i in h.issues if i.period == "FY2024"]
+    assert [i.severity for i in fy24_issues] == [Severity.WARNING]
+    assert "No statements for FY2024" in fy24_issues[0].message
 
 
 def test_output_cites_documents_and_serialises(records: list[FactRecord]) -> None:
