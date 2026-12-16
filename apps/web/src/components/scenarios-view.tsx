@@ -125,7 +125,7 @@ function Comparison({
           </span>
         </caption>
         <thead>
-          <tr className="border-b border-zinc-200 dark:border-zinc-800">
+          <tr className="border-b border-zinc-200">
             <th />
             {payload.scenarios.map((s) => (
               <th key={s.name} className="py-2 text-right font-medium">
@@ -134,8 +134,8 @@ function Comparison({
                   onClick={() => onSelect(s.name)}
                   className={`rounded-md px-3 py-1 ${
                     selected === s.name
-                      ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
-                      : "hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                      ? "bg-zinc-900 text-white"
+                      : "hover:bg-zinc-100"
                   }`}
                 >
                   {s.label}
@@ -146,7 +146,7 @@ function Comparison({
         </thead>
         <tbody>
           {ROWS.map(([label, value]) => (
-            <tr key={label} className="border-b border-zinc-100 dark:border-zinc-900">
+            <tr key={label} className="border-b border-zinc-100">
               <td className="py-1 pr-4">{label}</td>
               {payload.scenarios.map((s) => (
                 <td key={s.name} className="py-1 text-right">
@@ -167,7 +167,7 @@ function Assumptions({ scenarios }: { scenarios: ScenarioCase[] }) {
   return (
     <section aria-label="Scenario assumptions" className="grid gap-4 md:grid-cols-2">
       {cases.map((s) => (
-        <div key={s.name} className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
+        <div key={s.name} className="rounded-lg border border-zinc-200 p-4">
           <h3 className="font-semibold">{s.label} assumptions</h3>
           <ul className="mt-2 flex list-disc flex-col gap-1 pl-5 text-sm">
             {s.adjustments.map((a) => (

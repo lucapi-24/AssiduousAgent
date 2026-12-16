@@ -15,7 +15,7 @@ export function ChecksList({ checks }: { checks: Check[] }) {
       {failed.length > 0 && (
         <ul aria-label="Failed checks" className="flex flex-col gap-1 text-sm">
           {failed.map((c, i) => (
-            <li key={`${c.name}-${i}`} className="text-red-700 dark:text-red-400">
+            <li key={`${c.name}-${i}`} className="text-red-700">
               {humanise(c.name)}: {c.detail}
             </li>
           ))}

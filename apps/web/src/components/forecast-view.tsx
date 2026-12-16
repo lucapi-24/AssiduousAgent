@@ -78,7 +78,7 @@ export function ForecastView({
   const forecastYears = payload.columns.filter((c) => c.kind === "forecast");
   return (
     <div className="flex flex-col gap-8">
-      <Summary payload={payload} />
+      <ForecastSummary payload={payload} />
 
       {payload.commentary.length > 0 && (
         <section aria-label="Commentary">
@@ -131,10 +131,14 @@ export function ForecastView({
 
 function Tile({ label, value, note }: { label: string; value: string; note?: string }) {
   return (
-    <div className="rounded-lg border border-zinc-200 p-3 dark:border-zinc-800">
-      <p className="text-xs text-zinc-500">{label}</p>
-      <p className="text-lg font-semibold tabular-nums">{value}</p>
-      {note && <p className="text-xs text-zinc-500">{note}</p>}
+    <div className="flex min-w-0 flex-col gap-1 rounded-xl border border-line bg-surface px-4 py-3.5">
+      <p className="text-xs font-semibold text-zinc-600">{label}</p>
+      <p
+        className={`text-lg font-extrabold tracking-tight tabular-nums ${value.includes("(") ? "text-red-700" : ""}`}
+      >
+        {value}
+      </p>
+      {note && <p className="text-xs text-zinc-600">{note}</p>}
     </div>
   );
 }
@@ -148,7 +152,8 @@ export function fundingMix(funding: ForecastPayload["funding"]): string {
   return `, ${formatAmount(equity)} as equity`;
 }
 
-function Summary({ payload }: { payload: ForecastPayload }) {
+/** The four figures a reader looks for first. */
+export function ForecastSummary({ payload }: { payload: ForecastPayload }) {
   const { columns, funding } = payload;
   const actual = columns[0];
   const last = columns[columns.length - 1];
@@ -215,7 +220,7 @@ function InputsTable({
           Inputs <span className="font-normal text-zinc-500">(click a value to change it)</span>
         </caption>
         <thead>
-          <tr className="border-b border-zinc-200 dark:border-zinc-800">
+          <tr className="border-b border-zinc-200">
             <th className="py-2 text-left font-medium">Input</th>
             {years.map((y) => (
               <th key={y} className="py-2 text-right font-medium">
@@ -226,7 +231,7 @@ function InputsTable({
         </thead>
         <tbody>
           {inputs.map((input) => (
-            <tr key={input.key} className="border-b border-zinc-100 dark:border-zinc-900">
+            <tr key={input.key} className="border-b border-zinc-100">
               <td className="py-1 pr-4">
                 {humanise(input.key)}
                 {input.driver_method === "judgement" && (
@@ -242,7 +247,7 @@ function InputsTable({
                     <button
                       onClick={() => onSelect(isSelected ? null : { input, year: v.year })}
                       aria-label={`${humanise(input.key)} ${v.year}`}
-                      className={`rounded px-1 hover:bg-zinc-100 dark:hover:bg-zinc-800 ${isSelected ? "ring-1 ring-zinc-400" : ""}`}
+                      className={`rounded px-1 hover:bg-zinc-100 ${isSelected ? "ring-1 ring-zinc-400" : ""}`}
                     >
                       {formatDriverValue(input.unit, v.value)}
                       {v.origin !== "driver" && (
@@ -299,12 +304,12 @@ function InputEditor({
   return (
     <section
       aria-label="Input detail"
-      className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-800"
+      className="rounded-lg border border-zinc-200 p-4"
     >
       <h3 className="font-semibold">
         {humanise(input.key)} · {year}
       </h3>
-      <p className="text-sm text-zinc-600 dark:text-zinc-400">
+      <p className="text-sm text-zinc-600">
         {input.description}. {formatDriverValue(input.unit, current.value)} · {current.origin}
         {input.driver_method && current.origin === "driver" && ` (${input.driver_method})`}
         {current.note && ` · ${current.note}`}
@@ -318,7 +323,7 @@ function InputEditor({
               name="value"
               required
               inputMode="decimal"
-              className="w-32 rounded-md border border-zinc-300 px-2 py-1.5 dark:border-zinc-700 dark:bg-zinc-900"
+              className="w-32 rounded-md border border-zinc-300 px-2 py-1.5"
             />
           </label>
           <label className="flex flex-col gap-1 text-sm">
@@ -326,7 +331,7 @@ function InputEditor({
             <select
               name="scope"
               defaultValue="year"
-              className="rounded-md border border-zinc-300 px-2 py-1.5 dark:border-zinc-700 dark:bg-zinc-900"
+              className="rounded-md border border-zinc-300 px-2 py-1.5"
             >
               <option value="year">{year} only</option>
               <option value="all">Every year</option>
@@ -338,7 +343,7 @@ function InputEditor({
               name="reason"
               required
               minLength={3}
-              className="rounded-md border border-zinc-300 px-2 py-1.5 dark:border-zinc-700 dark:bg-zinc-900"
+              className="rounded-md border border-zinc-300 px-2 py-1.5"
             />
           </label>
           <Button type="submit" variant="secondary" disabled={busy}>
@@ -364,7 +369,7 @@ function StatementsTable({ payload }: { payload: ForecastPayload }) {
           Integrated statements {payload.currency && `(${payload.currency})`}
         </caption>
         <thead>
-          <tr className="border-b border-zinc-200 dark:border-zinc-800">
+          <tr className="border-b border-zinc-200">
             <th />
             {columns.map((c) => (
               <th key={c.label} className="py-2 text-right font-medium">
@@ -392,7 +397,7 @@ function StatementsTable({ payload }: { payload: ForecastPayload }) {
                 {lines.map((line) => (
                   <tr
                     key={line}
-                    className={`border-b border-zinc-100 dark:border-zinc-900 ${TOTALS.has(line) ? "font-semibold" : ""}`}
+                    className={`border-b border-zinc-100 ${TOTALS.has(line) ? "font-semibold" : ""}`}
                   >
                     <td className="py-1 pr-4">{humanise(line.replace(/^cf_/, ""))}</td>
                     {columns.map((c) => (
@@ -411,7 +416,7 @@ function StatementsTable({ payload }: { payload: ForecastPayload }) {
             </th>
           </tr>
           {["revenue_growth", "gross_margin", "ebitda_margin", "net_margin"].map((k) => (
-            <tr key={k} className="border-b border-zinc-100 dark:border-zinc-900">
+            <tr key={k} className="border-b border-zinc-100">
               <td className="py-1 pr-4">{humanise(k)}</td>
               {columns.map((c) => {
                 const v = payload.kpis[c.label]?.[k];
@@ -446,7 +451,7 @@ function BudgetTable({ payload }: { payload: ForecastPayload }) {
           </span>
         </caption>
         <thead>
-          <tr className="border-b border-zinc-200 dark:border-zinc-800">
+          <tr className="border-b border-zinc-200">
             <th />
             {budget.months.map((m) => (
               <th key={m.label} className="py-2 text-right font-medium">
@@ -458,7 +463,7 @@ function BudgetTable({ payload }: { payload: ForecastPayload }) {
         </thead>
         <tbody>
           {lines.map((line) => (
-            <tr key={line} className="border-b border-zinc-100 dark:border-zinc-900">
+            <tr key={line} className="border-b border-zinc-100">
               <td className="py-1 pr-4">{humanise(line)}</td>
               {budget.months.map((m) => (
                 <td key={m.label} className="py-1 pl-2 text-right">

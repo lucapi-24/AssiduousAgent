@@ -28,20 +28,26 @@ GAP = Inches(0.25)
 
 @dataclass(frozen=True, slots=True)
 class Theme:
+    """Assiduous brand colours (assiduous.tech): navy ink, slate blue, teal-green and red.
+
+    The brand typeface is Manrope, but a deck must look the same on any machine, so the
+    text uses Calibri, which every PowerPoint has.
+    """
+
     font: str = "Calibri"
-    ink: str = "1F2937"
-    muted: str = "6B7280"
-    primary: str = "1E3A5F"
-    accent: str = "0F766E"
-    good: str = "15803D"
-    bad: str = "B91C1C"
-    panel: str = "F3F4F6"
-    shade: str = "E8F0F8"  # forecast columns
+    ink: str = "121926"  # navy
+    muted: str = "4B5565"
+    primary: str = "154E76"  # slate blue
+    accent: str = "1D6497"
+    good: str = "0E7049"
+    bad: str = "B42335"  # brand red, darkened for text
+    panel: str = "F6F8FA"
+    shade: str = "EEF2F6"  # forecast columns
     white: str = "FFFFFF"
     series: tuple[str, ...] = (
-        "1E3A5F",
-        "0F766E",
-        "B91C1C",
+        "154E76",  # base
+        "128A5C",  # upside
+        "EA3546",  # downside
     )
 
 

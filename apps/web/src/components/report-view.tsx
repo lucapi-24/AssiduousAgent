@@ -44,7 +44,7 @@ export function ReportView({
         <a
           href={downloadUrl}
           download
-          className="rounded-md bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900"
+          className="rounded-md bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-zinc-700"
         >
           Download PowerPoint
         </a>
@@ -99,12 +99,12 @@ function SlidePreview({ slide, number, total }: { slide: DeckSlide; number: numb
   return (
     <article
       aria-label={`Slide ${number}: ${slide.title}`}
-      className="flex flex-col gap-4 rounded-lg border border-zinc-200 p-5 dark:border-zinc-800"
+      className="flex flex-col gap-4 rounded-lg border border-zinc-200 p-5"
     >
       <header className="flex items-baseline justify-between gap-4">
         <div>
           <h3 className="text-lg font-semibold">{slide.title}</h3>
-          <p className="text-sm text-teal-700 dark:text-teal-400">{slide.takeaway}</p>
+          <p className="text-sm text-teal-700">{slide.takeaway}</p>
         </div>
         <span className="text-xs text-zinc-500">
           {number} / {total}
@@ -113,14 +113,14 @@ function SlidePreview({ slide, number, total }: { slide: DeckSlide; number: numb
       {slide.tiles.length > 0 && (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {slide.tiles.map((tile) => (
-            <div key={tile.label} className="rounded-md bg-zinc-50 p-3 dark:bg-zinc-900">
+            <div key={tile.label} className="rounded-md bg-zinc-50 p-3">
               <p className="text-xs text-zinc-500">{tile.label}</p>
               <p
                 className={`text-xl font-semibold tabular-nums ${
                   tile.tone === "good"
-                    ? "text-emerald-700 dark:text-emerald-400"
+                    ? "text-emerald-700"
                     : tile.tone === "bad"
-                      ? "text-red-700 dark:text-red-400"
+                      ? "text-red-700"
                       : ""
                 }`}
               >
@@ -166,7 +166,7 @@ function SlideTable({ table }: { table: DeckTable }) {
         </thead>
         <tbody>
           {table.rows.map((row) => (
-            <tr key={row.label} className="border-b border-zinc-100 dark:border-zinc-800">
+            <tr key={row.label} className="border-b border-zinc-100">
               <th scope="row" className={`px-2 py-1 text-left ${row.bold ? "font-semibold" : "font-normal"}`}>
                 {row.label}
               </th>
@@ -176,7 +176,7 @@ function SlideTable({ table }: { table: DeckTable }) {
                   <td
                     key={i}
                     className={`px-2 py-1 ${numeric ? "text-right" : ""} ${row.bold ? "font-semibold" : ""} ${
-                      shaded ? "bg-sky-50 dark:bg-sky-950" : ""
+                      shaded ? "bg-sky-50" : ""
                     }`}
                   >
                     {cell}
@@ -317,14 +317,14 @@ function NarrativeEditor({
               value={draft.headline}
               maxLength={300}
               onChange={(e) => setDraft({ ...draft, headline: e.target.value })}
-              className="rounded-md border border-zinc-300 px-2 py-1 dark:border-zinc-700 dark:bg-zinc-900"
+              className="rounded-md border border-zinc-300 px-2 py-1"
             />
           ) : (
             <textarea
               rows={3}
               value={draft[s.id]}
               onChange={(e) => setDraft({ ...draft, [s.id]: e.target.value })}
-              className="rounded-md border border-zinc-300 px-2 py-1 dark:border-zinc-700 dark:bg-zinc-900"
+              className="rounded-md border border-zinc-300 px-2 py-1"
             />
           )}
         </label>

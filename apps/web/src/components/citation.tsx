@@ -16,7 +16,7 @@ export function CitationItem({
       <span className="font-medium">{name}</span>
       {citation.page !== null && <span className="text-zinc-500">, page {citation.page}</span>}
       {label && <span className="text-zinc-500"> · {label}</span>}
-      <blockquote className="mt-1 border-l-2 border-zinc-300 pl-3 text-zinc-600 italic dark:border-zinc-700 dark:text-zinc-400">
+      <blockquote className="mt-1 border-l-2 border-zinc-300 pl-3 text-zinc-600 italic">
         {citation.quote}
       </blockquote>
     </li>

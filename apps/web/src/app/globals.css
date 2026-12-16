@@ -1,26 +1,79 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+/*
+ * Assiduous brand, read from assiduous.tech: navy, slate blue, red, light teal and the
+ * Manrope typeface. Tailwind's own palettes are remapped to the brand so every utility
+ * class (zinc-*, sky-*, emerald-*, red-*) already speaks it; the semantic names below are
+ * for new code.
+ */
+@theme {
+  --font-sans: var(--font-manrope), ui-sans-serif, system-ui, sans-serif;
+
+  /* Brand neutrals (assiduous.tech gray scale). */
+  --color-zinc-50: #f6f8fa;
+  --color-zinc-100: #eef2f6;
+  --color-zinc-200: #e3e8ef;
+  --color-zinc-300: #cdd5df;
+  --color-zinc-400: #9aa4b2;
+  --color-zinc-500: #697586;
+  --color-zinc-600: #4b5565;
+  --color-zinc-700: #364152;
+  --color-zinc-800: #202939;
+  --color-zinc-900: #121926;
+  --color-zinc-950: #0c111b;
+
+  /* Information and the primary action: slate blue. */
+  --color-sky-50: #f2f7fb;
+  --color-sky-100: #e6eef5;
+  --color-sky-200: #c7d8e6;
+  --color-sky-300: #9dbcd5;
+  --color-sky-600: #1d6497;
+  --color-sky-700: #154e76;
+  --color-sky-800: #113f60;
+  --color-sky-900: #0d3049;
+
+  /* Good: the brand's light teal and mint. */
+  --color-emerald-50: #f0f9f5;
+  --color-emerald-100: #dcf7ea;
+  --color-emerald-200: #bfffe1;
+  --color-emerald-600: #128a5c;
+  --color-emerald-700: #0e7049;
+  --color-emerald-800: #0b5a3c;
+
+  /* Bad: the brand red, darkened where text sits on it (4.5:1). */
+  --color-red-50: #fdecee;
+  --color-red-100: #fbdade;
+  --color-red-200: #f6b5bd;
+  --color-red-500: #ea3546;
+  --color-red-600: #d42a3c;
+  --color-red-700: #b42335;
+  --color-red-800: #9b1c2c;
+
+  /* Semantic names. */
+  --color-canvas: #f6f8fa;
+  --color-surface: #ffffff;
+  --color-line: #e3e8ef;
+  --color-ink: #121926;
+  --color-muted: #4b5565;
+  --color-brand: #154e76;
+  --color-brand-strong: #113f60;
+  --color-brand-soft: #e6eef5;
+  --color-navy: #121926;
+  --color-navy-raised: #202939;
+  --color-teal: #bfffe1;
+  --color-mint: #f0f9f5;
+  --color-signal: #ea3546;
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
-}
+/* The app has one light theme; dark utilities apply only under an explicit .dark class. */
+@custom-variant dark (&:where(.dark, .dark *));
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--color-canvas);
+  color: var(--color-ink);
+}
+
+/* Figures line up in columns everywhere. */
+table {
+  font-variant-numeric: tabular-nums;
 }

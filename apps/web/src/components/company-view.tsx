@@ -2,23 +2,40 @@
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
 import { api, postJson } from "@/lib/client";
-import type { AgentEvent, Company, DocumentOut, PlanRun, PlanRunDetail } from "@/lib/types";
+import { PIPELINE_STAGES, PLAN_SECTIONS } from "@/lib/pipeline";
+import type {
+  AgentEvent,
+  Company,
+  DocumentOut,
+  ForecastPayload,
+  PlanRun,
+  PlanRunDetail,
+} from "@/lib/types";
 
-import { EventsFeed } from "./events-feed";
+import { latestPlan } from "./app-shell";
+import { EventsFeed, StageEvents } from "./events-feed";
+import { ForecastSummary } from "./forecast-view";
+import { DownloadIcon } from "./icons";
+import { PipelineSteps } from "./pipeline-steps";
 import { Button, Card, ErrorText, Muted, StatusBadge } from "./ui";
 import { usePoll } from "./use-poll";
 
 const BUSY = new Set(["uploaded", "processing"]);
+const WORKING = new Set(["pending", "running"]);
 
 interface CompanyData {
   company: Company;
   documents: DocumentOut[];
   runs: PlanRun[];
+  plan: PlanRunDetail | null;
 }
 
+const stageLabel = (id: string) => PIPELINE_STAGES.find((s) => s.id === id)?.label ?? id;
+
+/** The company's home: where its plan stands, what to do next, and its documents. */
 export function CompanyView() {
   const { companyId } = useParams<{ companyId: string }>();
   const router = useRouter();
@@ -35,9 +52,15 @@ export function CompanyView() {
         api<DocumentOut[]>(`/companies/${companyId}/documents`),
         api<PlanRun[]>(`/companies/${companyId}/plan-runs`),
       ]);
-      return { company, documents, runs };
+      const latest = latestPlan(runs ?? []);
+      const plan = latest ? await api<PlanRunDetail>(`/plan-runs/${latest.id}`) : null;
+      return { company, documents, runs, plan };
     },
-    { active: (d) => d.documents.some((doc) => BUSY.has(doc.status)) },
+    {
+      active: (d) =>
+        d.documents.some((doc) => BUSY.has(doc.status)) ||
+        !!d.plan?.stages.some((s) => WORKING.has(s.status)),
+    },
   );
 
   // The button opens the file picker; choosing files uploads them straight away.
@@ -80,86 +103,231 @@ export function CompanyView() {
 
   if (error) return <ErrorText error={error} />;
   if (!data) return <Muted>Loading…</Muted>;
-  const processed = data.documents.filter((d) => d.status === "processed").length;
+  const { company, documents, runs, plan } = data;
+  const processed = documents.filter((d) => d.status === "processed").length;
+  const statuses = Object.fromEntries(plan?.stages.map((s) => [s.stage, s.status]) ?? []);
+  const forecast = plan?.stages.find((s) => s.stage === "forecast")?.output?.payload as
+    | ForecastPayload
+    | undefined;
+  const report = plan?.stages.find((s) => s.stage === "report" && s.output);
+  const current = plan?.stages.find((s) => s.stage === plan.current_stage);
+
+  const uploadButton = (variant: "primary" | "secondary", label: string) => (
+    <Button variant={variant} onClick={() => fileInput.current?.click()} disabled={busy}>
+      {uploading ? "Uploading…" : label}
+    </Button>
+  );
 
   return (
-    <div className="flex flex-col gap-6">
-      <div>
-        <Link href="/" className="text-sm text-zinc-500 hover:underline">
-          ← Companies
-        </Link>
-        <h1 className="text-2xl font-semibold tracking-tight">{data.company.name}</h1>
-      </div>
+    <>
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="text-sm font-semibold text-zinc-600">
+            {plan
+              ? `5-year plan · started ${new Date(plan.created_at).toLocaleDateString()}`
+              : "No plan yet"}
+          </p>
+          <h1 className="text-3xl font-extrabold tracking-tight">{company.name}</h1>
+        </div>
+        <div className="flex flex-wrap gap-2.5">
+          {report && plan && (
+            <a
+              href={`/api/backend/plan-runs/${plan.id}/report/download`}
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3.5 text-sm font-semibold text-brand hover:bg-zinc-50"
+            >
+              <DownloadIcon className="size-3.5" /> Board report
+            </a>
+          )}
+          {plan && (
+            <Button variant="secondary" onClick={startPlan} disabled={busy || processed === 0}>
+              Start a new plan
+            </Button>
+          )}
+        </div>
+      </header>
+
+      <input
+        ref={fileInput}
+        type="file"
+        accept="application/pdf"
+        multiple
+        aria-label="PDF files"
+        className="hidden"
+        onChange={() => void upload()}
+      />
       <ErrorText error={actionError} />
 
-      <Card
-        title="Documents"
-        actions={
-          <>
-            <input
-              ref={fileInput}
-              type="file"
-              accept="application/pdf"
-              multiple
-              aria-label="PDF files"
-              className="hidden"
-              onChange={() => void upload()}
-            />
-            <Button onClick={() => fileInput.current?.click()} disabled={busy}>
-              {uploading ? "Uploading…" : "Upload PDFs"}
-            </Button>
-          </>
-        }
-      >
-        {data.documents.length === 0 && (
-          <Muted>Upload annual reports, interim results, prospectuses or AGM statements.</Muted>
-        )}
-        <ul className="divide-y divide-zinc-200 dark:divide-zinc-800">
-          {data.documents.map((d) => (
-            <li key={d.id} className="py-2">
-              <div className="flex items-center justify-between gap-4">
-                <button
-                  className="truncate text-left text-sm font-medium hover:underline"
-                  onClick={() => setOpenDocument(openDocument === d.id ? null : d.id)}
-                >
-                  {d.filename}
-                </button>
-                <span className="flex shrink-0 items-center gap-2 text-xs text-zinc-500">
-                  {d.document_type?.replace(/_/g, " ")}
-                  {d.page_count !== null && ` · ${d.page_count} pages`}
-                  <StatusBadge status={d.status} />
-                </span>
-              </div>
-              {d.error && <ErrorText error={d.error} />}
-              {openDocument === d.id && <DocumentActivity documentId={d.id} live={BUSY.has(d.status)} />}
-            </li>
-          ))}
-        </ul>
-      </Card>
+      {plan && <PipelineSteps statuses={{ ingestion: "processed", ...statuses }} current={plan.current_stage} />}
 
-      <Card
-        title="Plans"
-        actions={
-          <Button onClick={startPlan} disabled={busy || processed === 0}>
-            Start a plan
-          </Button>
-        }
+      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_19rem]">
+        <div className="flex min-w-0 flex-col gap-5">
+          <NextStep
+            plan={plan}
+            documents={documents.length}
+            processed={processed}
+            uploadButton={uploadButton("primary", "Upload documents")}
+            onStart={startPlan}
+            busy={busy}
+          />
+          {forecast && <ForecastSummary payload={forecast} />}
+
+          <section id="documents" className="scroll-mt-6">
+            <Card title="Documents" actions={uploadButton("secondary", "Upload PDFs")}>
+              {documents.length === 0 && (
+                <Muted>Upload annual reports, interim results, prospectuses or AGM statements.</Muted>
+              )}
+              <ul className="divide-y divide-zinc-100">
+                {documents.map((d) => (
+                  <li key={d.id} className="py-2.5">
+                    <div className="flex items-center justify-between gap-4">
+                      <button
+                        className="truncate text-left text-sm font-semibold hover:text-brand hover:underline"
+                        onClick={() => setOpenDocument(openDocument === d.id ? null : d.id)}
+                      >
+                        {d.filename}
+                      </button>
+                      <span className="flex shrink-0 items-center gap-2 text-xs text-zinc-600">
+                        {d.document_type?.replace(/_/g, " ")}
+                        {d.page_count !== null && ` · ${d.page_count} pages`}
+                        <StatusBadge status={d.status} />
+                      </span>
+                    </div>
+                    {d.error && <ErrorText error={d.error} />}
+                    {openDocument === d.id && (
+                      <DocumentActivity documentId={d.id} live={BUSY.has(d.status)} />
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          </section>
+        </div>
+
+        <aside aria-label="Agent" className="flex flex-col gap-5">
+          <Card
+            title="Agent"
+            actions={current && <StatusBadge status={current.status} />}
+          >
+            {plan && current ? (
+              <>
+                <p className="mb-1 text-xs font-semibold text-zinc-600">{stageLabel(current.stage)}</p>
+                <StageEvents
+                  key={`${current.stage}-${current.attempt}`}
+                  planId={plan.id}
+                  stage={current.stage}
+                  live={WORKING.has(current.status)}
+                />
+              </>
+            ) : (
+              <Muted>The agents start once you start a plan.</Muted>
+            )}
+          </Card>
+          {runs.length > 0 && (
+            <Card title="Plans">
+              <ul className="divide-y divide-zinc-100">
+                {[...runs]
+                  .sort((a, b) => b.created_at.localeCompare(a.created_at))
+                  .map((r) => (
+                    <li key={r.id} className="flex items-center justify-between gap-2 py-2 text-sm">
+                      <Link href={`/plans/${r.id}`} className="font-semibold hover:underline">
+                        {new Date(r.created_at).toLocaleString([], {
+                          dateStyle: "medium",
+                          timeStyle: "short",
+                        })}
+                      </Link>
+                      <StatusBadge status={r.status} />
+                    </li>
+                  ))}
+              </ul>
+            </Card>
+          )}
+        </aside>
+      </div>
+    </>
+  );
+}
+
+/** One clear next action for the person, whatever state the company is in. */
+function NextStep({
+  plan,
+  documents,
+  processed,
+  uploadButton,
+  onStart,
+  busy,
+}: {
+  plan: PlanRunDetail | null;
+  documents: number;
+  processed: number;
+  uploadButton: ReactNode;
+  onStart: () => void;
+  busy: boolean;
+}) {
+  let title: string;
+  let detail: string;
+  let action: ReactNode = null;
+
+  if (!plan && documents === 0) {
+    title = "Upload the company's documents";
+    detail = "Annual reports, interim results or prospectuses. The agents read them first.";
+    action = uploadButton;
+  } else if (!plan) {
+    title = processed > 0 ? "Start the 5-year plan" : "The agents are reading the documents";
+    detail =
+      processed > 0
+        ? `${processed} document${processed > 1 ? "s" : ""} ready. Each stage waits for your review.`
+        : "The plan can start once at least one document is processed.";
+    action = (
+      <Button onClick={onStart} disabled={busy || processed === 0}>
+        Start the plan
+      </Button>
+    );
+  } else {
+    const current = plan.stages.find((s) => s.stage === plan.current_stage);
+    const label = stageLabel(plan.current_stage);
+    const section = PLAN_SECTIONS.find((s) => s.id === plan.current_stage);
+    const href = `/plans/${plan.id}${section ? `?stage=${section.id}` : ""}`;
+    if (plan.status === "approved") {
+      title = "The plan is complete";
+      detail = "Every stage is approved. Download the board report or start a new plan.";
+    } else if (current?.status === "awaiting_review") {
+      const checks = current.checks ?? [];
+      const failed = checks.filter((c) => !c.passed).length;
+      title = `Review the ${label.toLowerCase()}`;
+      detail = checks.length
+        ? `${checks.length - failed} of ${checks.length} checks passed. Approving it starts the next stage.`
+        : "Approving it starts the next stage.";
+    } else if (current && WORKING.has(current.status)) {
+      title = `The agents are working on the ${label.toLowerCase()}`;
+      detail = "Follow them in the agent panel; you will review the result here.";
+    } else {
+      title = `Continue with the ${label.toLowerCase()}`;
+      detail = "Open the stage to run it again or review it.";
+    }
+    action = (
+      <Link
+        href={href}
+        className="inline-flex min-h-10 items-center rounded-lg bg-brand px-4 text-sm font-bold text-white hover:bg-brand-strong"
       >
-        {processed === 0 && <Muted>A plan starts once at least one document is processed.</Muted>}
-        <ul className="divide-y divide-zinc-200 dark:divide-zinc-800">
-          {data.runs.map((r) => (
-            <li key={r.id} className="flex items-center justify-between py-2 text-sm">
-              <Link href={`/plans/${r.id}`} className="font-medium hover:underline">
-                Plan of {new Date(r.created_at).toLocaleString()}
-              </Link>
-              <span className="flex items-center gap-2 text-zinc-500">
-                {r.current_stage} <StatusBadge status={r.status} />
-              </span>
-            </li>
-          ))}
-        </ul>
-      </Card>
-    </div>
+        Open {section?.label.toLowerCase() ?? "plan"}
+      </Link>
+    );
+  }
+
+  return (
+    <section
+      aria-label="Your next step"
+      className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-sky-200 bg-sky-100 px-5 py-4"
+    >
+      <div>
+        <p className="text-[11px] font-extrabold tracking-[0.08em] text-brand uppercase">
+          Your next step
+        </p>
+        <p className="mt-0.5 text-base font-bold">{title}</p>
+        <p className="text-sm text-zinc-700">{detail}</p>
+      </div>
+      {action}
+    </section>
   );
 }
 
@@ -168,7 +336,7 @@ function DocumentActivity({ documentId, live }: { documentId: string; live: bool
     active: () => live,
   });
   return (
-    <div className="mt-2 rounded bg-zinc-50 p-3 dark:bg-zinc-900">
+    <div className="mt-2 rounded-lg bg-zinc-50 px-3 py-1">
       <EventsFeed events={data ?? []} />
     </div>
   );

@@ -40,7 +40,7 @@ export function DriversView({
       <table className="w-full text-sm">
         <caption className="sr-only">Forecast drivers</caption>
         <thead>
-          <tr className="border-b border-zinc-200 text-left dark:border-zinc-800">
+          <tr className="border-b border-zinc-200 text-left">
             <th className="py-2 font-medium">Driver</th>
             <th className="py-2 text-right font-medium">Value</th>
             <th className="py-2 pl-4 font-medium">Source</th>
@@ -84,7 +84,7 @@ export function DriversView({
       {payload && payload.rejected.length > 0 && (
         <section aria-label="Rejected proposals">
           <h3 className="mb-2 font-semibold">Proposals rejected by validation</h3>
-          <ul className="list-disc pl-5 text-sm text-zinc-600 dark:text-zinc-400">
+          <ul className="list-disc pl-5 text-sm text-zinc-600">
             {payload.rejected.map((r, i) => (
               <li key={i}>{r}</li>
             ))}
@@ -111,7 +111,7 @@ function DriverRow({
   const method = METHOD[d.method];
   return (
     <>
-      <tr className="border-b border-zinc-100 align-top dark:border-zinc-900">
+      <tr className="border-b border-zinc-100 align-top">
         <td className="py-2 pr-4">
           <button onClick={onToggle} className="text-left font-medium hover:underline">
             {d.description}
@@ -129,11 +129,11 @@ function DriverRow({
           <Badge tone={method.tone}>{method.label}</Badge>
           <span className="ml-1 text-xs text-zinc-500">{d.sources.length} cited</span>
         </td>
-        <td className="py-2 pl-4 text-zinc-600 dark:text-zinc-400">{d.rationale}</td>
+        <td className="py-2 pl-4 text-zinc-600">{d.rationale}</td>
       </tr>
       {open && (
         <tr>
-          <td colSpan={4} className="bg-zinc-50 p-4 dark:bg-zinc-900">
+          <td colSpan={4} className="bg-zinc-50 p-4">
             <ul className="flex flex-col gap-3">
               {d.sources.map((s, i) => (
                 <CitationItem key={i} citation={s} documents={documents} />
@@ -193,7 +193,7 @@ function OverrideForm({
           name="value"
           required
           inputMode="decimal"
-          className="w-32 rounded-md border border-zinc-300 px-2 py-1.5 dark:border-zinc-700 dark:bg-zinc-950"
+          className="w-32 rounded-md border border-zinc-300 px-2 py-1.5"
         />
       </label>
       <label className="flex flex-1 flex-col gap-1 text-sm">
@@ -202,7 +202,7 @@ function OverrideForm({
           name="reason"
           required
           minLength={3}
-          className="rounded-md border border-zinc-300 px-2 py-1.5 dark:border-zinc-700 dark:bg-zinc-950"
+          className="rounded-md border border-zinc-300 px-2 py-1.5"
         />
       </label>
       <Button type="submit" variant="secondary" disabled={busy}>

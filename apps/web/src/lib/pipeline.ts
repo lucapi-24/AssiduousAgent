@@ -9,3 +9,12 @@ export const PIPELINE_STAGES = [
 ] as const;
 
 export type StageId = (typeof PIPELINE_STAGES)[number]["id"];
+
+/** The plan's sections in the sidebar, by the stage that produces each one. */
+export const PLAN_SECTIONS = [
+  { id: "historicals", label: "Historicals" },
+  { id: "assumptions", label: "Drivers" },
+  { id: "forecast", label: "Forecast" },
+  { id: "scenarios", label: "Scenarios" },
+  { id: "report", label: "Board report" },
+] as const satisfies readonly { id: StageId; label: string }[];

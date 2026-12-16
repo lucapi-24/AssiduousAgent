@@ -1,17 +1,26 @@
 import { Suspense } from "react";
 
+import { BrandMark } from "@/components/icons";
 import { LoginForm } from "@/components/login-form";
 
 export default function LoginPage() {
   return (
-    <main className="mx-auto flex w-full max-w-sm flex-1 flex-col justify-center gap-6 px-6 py-16">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Sign in</h1>
-        <p className="text-sm text-zinc-500">Assiduous · Agentic 5-year financial plan</p>
+    <main className="flex min-h-screen items-center justify-center bg-navy px-6 py-16">
+      <div className="flex w-full max-w-sm flex-col gap-6 rounded-2xl bg-surface p-8 shadow-xl">
+        <div className="flex flex-col gap-3">
+          <span className="flex items-center gap-2 text-white">
+            <BrandMark className="h-[18px] w-5" />
+            <span className="text-[15px] font-extrabold tracking-wider text-ink">ASSIDUOUS</span>
+          </span>
+          <div>
+            <h1 className="text-2xl font-extrabold tracking-tight">Sign in</h1>
+            <p className="text-sm text-zinc-600">Agentic 5-year financial plan</p>
+          </div>
+        </div>
+        <Suspense>
+          <LoginForm />
+        </Suspense>
       </div>
-      <Suspense>
-        <LoginForm />
-      </Suspense>
     </main>
   );
 }

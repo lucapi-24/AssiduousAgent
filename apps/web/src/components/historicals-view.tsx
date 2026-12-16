@@ -61,7 +61,7 @@ export function HistoricalsView({
         <table className="w-full text-sm tabular-nums">
           <caption className="sr-only">Historical statements</caption>
           <thead>
-            <tr className="border-b border-zinc-200 dark:border-zinc-800">
+            <tr className="border-b border-zinc-200">
               <th className="py-2 text-left font-medium">
                 {payload.currency ?? ""}
               </th>
@@ -92,7 +92,7 @@ export function HistoricalsView({
                     </th>
                   </tr>
                   {lines.map((line) => (
-                    <tr key={line} className="border-b border-zinc-100 dark:border-zinc-900">
+                    <tr key={line} className="border-b border-zinc-100">
                       <td className="py-1 pr-4">{humanise(line)}</td>
                       {years.map((y) => {
                         const value = cell(line, y.label);
@@ -104,7 +104,7 @@ export function HistoricalsView({
                                 setSelected(isSelected ? null : { line, year: y.label })
                               }
                               aria-label={`${humanise(line)} ${y.label}`}
-                              className={`rounded px-1 hover:bg-zinc-100 dark:hover:bg-zinc-800 ${isSelected ? "ring-1 ring-zinc-400" : ""}`}
+                              className={`rounded px-1 hover:bg-zinc-100 ${isSelected ? "ring-1 ring-zinc-400" : ""}`}
                             >
                               {value ? formatAmount(value.amount) : "·"}
                               {value && value.origin !== "reported" && (
@@ -188,13 +188,13 @@ function LineDetail({
   return (
     <section
       aria-label="Line detail"
-      className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-800"
+      className="rounded-lg border border-zinc-200 p-4"
     >
       <h3 className="font-semibold">
         {humanise(line)} · {year.label}
       </h3>
       {value ? (
-        <p className="text-sm text-zinc-600 dark:text-zinc-400">
+        <p className="text-sm text-zinc-600">
           {formatAmount(value.amount)} · {value.origin}
           {value.note && ` · ${value.note}`}
         </p>
@@ -217,7 +217,7 @@ function LineDetail({
               required
               inputMode="decimal"
               defaultValue={value?.amount.replace(/\.0+$/, "") ?? ""}
-              className="w-40 rounded-md border border-zinc-300 px-2 py-1.5 dark:border-zinc-700 dark:bg-zinc-900"
+              className="w-40 rounded-md border border-zinc-300 px-2 py-1.5"
             />
           </label>
           <label className="flex flex-1 flex-col gap-1 text-sm">
@@ -226,7 +226,7 @@ function LineDetail({
               name="reason"
               required
               minLength={3}
-              className="rounded-md border border-zinc-300 px-2 py-1.5 dark:border-zinc-700 dark:bg-zinc-900"
+              className="rounded-md border border-zinc-300 px-2 py-1.5"
             />
           </label>
           <Button type="submit" variant="secondary" disabled={busy}>
@@ -249,7 +249,7 @@ function KpiTable({ payload }: { payload: HistoricalsPayload }) {
         <caption className="pb-2 text-left font-semibold">KPIs</caption>
         <tbody>
           {keys.map((k) => (
-            <tr key={k} className="border-b border-zinc-100 dark:border-zinc-900">
+            <tr key={k} className="border-b border-zinc-100">
               <td className="py-1 pr-4">{humanise(k)}</td>
               {labels.map((l) => {
                 const v = payload.kpis[l]?.[k];

@@ -1,13 +1,11 @@
 "use client";
 
-import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 
 import { api, postJson } from "@/lib/client";
 import { PIPELINE_STAGES } from "@/lib/pipeline";
 import type {
-  AgentEvent,
   AssumptionsPayload,
   DocumentOut,
   Driver,
@@ -24,7 +22,7 @@ import type {
 } from "@/lib/types";
 
 import { DriversView } from "./drivers-view";
-import { EventsFeed } from "./events-feed";
+import { StageEvents } from "./events-feed";
 import { ForecastView } from "./forecast-view";
 import { HistoricalsView, type HistoricalOverride } from "./historicals-view";
 import { PipelineSteps } from "./pipeline-steps";
@@ -45,7 +43,12 @@ interface PlanData {
 
 export function PlanView() {
   const { planId } = useParams<{ planId: string }>();
-  const [tab, setTab] = useState<Tab | null>(null);
+  const router = useRouter();
+  const search = useSearchParams();
+  // The open section lives in the address, so the sidebar and a shared link agree on it.
+  const requested = search.get("stage");
+  const tab: Tab | null = TABS.find((id) => id === requested) ?? null;
+  const setTab = (id: Tab) => router.replace(`/plans/${planId}?stage=${id}`, { scroll: false });
   const [actionError, setActionError] = useState<string | null>(null);
 
   const { data, error, refresh } = usePoll<PlanData>(
@@ -101,22 +104,22 @@ export function PlanView() {
     act(() => postJson(`/plan-runs/${planId}/stages/${id}/rerun`, {}));
 
   return (
-    <div className="flex flex-col gap-6">
-      <div>
-        <Link href={`/companies/${run.company_id}`} className="text-sm text-zinc-500 hover:underline">
-          ← Company
-        </Link>
-        <h1 className="text-2xl font-semibold tracking-tight">
-          Plan of {new Date(run.created_at).toLocaleString()}
+    <>
+      <header>
+        <p className="text-sm font-semibold text-zinc-600">
+          5-year plan · started {new Date(run.created_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}
+        </p>
+        <h1 className="text-3xl font-extrabold tracking-tight">
+          {PIPELINE_STAGES.find((s) => s.id === shown)?.label}
         </h1>
-      </div>
+      </header>
       <PipelineSteps statuses={{ ingestion: "processed", ...statuses }} current={run.current_stage} />
       <ErrorText error={actionError} />
       <ApproveBar run={run} onApprove={(accept) =>
         act(() => postJson(`/plan-runs/${planId}/approve`, { accept_failed_checks: accept }))
       } />
 
-      <div role="tablist" className="flex gap-2">
+      <div role="tablist" className="flex flex-wrap gap-1 border-b border-line">
         {TABS.map((id) => (
           <button
             key={id}
@@ -124,10 +127,10 @@ export function PlanView() {
             aria-selected={shown === id}
             disabled={!stage(id) && !waiting(id)}
             onClick={() => setTab(id)}
-            className={`rounded-md px-3 py-1.5 text-sm ${
+            className={`-mb-px min-h-10 border-b-2 px-3 text-sm font-semibold ${
               shown === id
-                ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
-                : "text-zinc-600 hover:bg-zinc-100 disabled:opacity-40 dark:hover:bg-zinc-800"
+                ? "border-brand text-brand"
+                : "border-transparent text-zinc-600 hover:text-ink disabled:opacity-40"
             }`}
           >
             {PIPELINE_STAGES.find((s) => s.id === id)?.label}
@@ -156,7 +159,7 @@ export function PlanView() {
       ) : (
         <Muted>This stage has not run yet.</Muted>
       )}
-    </div>
+    </>
   );
 }
 
@@ -174,15 +177,23 @@ function ApproveBar({
   const failed = (current.checks ?? []).filter((c) => !c.passed).length;
   const label = PIPELINE_STAGES.find((s) => s.id === current.stage)?.label ?? current.stage;
   return (
-    <div className="flex flex-wrap items-center gap-4 rounded-lg border border-sky-200 bg-sky-50 p-4 text-sm dark:border-sky-900 dark:bg-sky-950">
+    <section
+      aria-label="Your next step"
+      className="flex flex-wrap items-center gap-4 rounded-xl border border-sky-200 bg-sky-100 px-5 py-4 text-sm"
+    >
       <span className="flex-1">
-        <strong>{label}</strong> is ready for your review.{" "}
-        {current.stage === "report"
-          ? "Approving it completes the plan."
-          : "Approving it starts the next stage."}
+        <span className="block text-[11px] font-extrabold tracking-[0.08em] text-brand uppercase">
+          Your next step
+        </span>
+        <span className="block text-base font-bold">Review the {label.toLowerCase()}</span>
+        <span className="text-zinc-700">
+          {current.stage === "report"
+            ? "Approving it completes the plan."
+            : "Approving it starts the next stage."}
+        </span>
       </span>
       {failed > 0 && (
-        <label className="flex items-center gap-2 text-red-700 dark:text-red-400">
+        <label className="flex items-center gap-2 font-semibold text-red-700">
           <input type="checkbox" checked={accept} onChange={(e) => setAccept(e.target.checked)} />
           Approve with {failed} failed check{failed > 1 ? "s" : ""}
         </label>
@@ -202,7 +213,7 @@ function ApproveBar({
       >
         Approve
       </Button>
-    </div>
+    </section>
   );
 }
 
@@ -232,7 +243,7 @@ function StagePanel({
   const editable = stageRun.status === "awaiting_review" || stageRun.status === "approved";
   const payload = stageRun.output?.payload;
   return (
-    <div className="flex flex-col gap-6">
+    <div className="grid items-start gap-5 2xl:grid-cols-[minmax(0,1fr)_19rem]">
       <Card
         title={
           <span className="flex items-center gap-2">
@@ -290,6 +301,7 @@ function StagePanel({
           />
         )}
       </Card>
+      <aside aria-label="Agent" className="2xl:sticky 2xl:top-6">
       <Card title="Agent activity">
         <StageEvents
           key={`${stageRun.stage}-${stageRun.attempt}`}
@@ -298,14 +310,7 @@ function StagePanel({
           live={WORKING.has(stageRun.status)}
         />
       </Card>
+      </aside>
     </div>
   );
-}
-
-function StageEvents({ planId, stage, live }: { planId: string; stage: StageId; live: boolean }) {
-  const { data } = usePoll(
-    () => api<AgentEvent[]>(`/plan-runs/${planId}/stages/${stage}/events`),
-    { active: () => live, intervalMs: 1500 },
-  );
-  return <EventsFeed events={data ?? []} />;
 }
