@@ -68,7 +68,7 @@ export function ReportView({
         <Origins origins={narrative.origins} />
       )}
 
-      <div className="grid gap-4 md:grid-cols-2">
+      <div className="flex flex-col gap-3">
         <ChecksList checks={payload.checks} />
         <IssuesList
           issues={[

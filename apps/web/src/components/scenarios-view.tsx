@@ -72,7 +72,7 @@ export function ScenariosView({
 
       <Assumptions scenarios={payload.scenarios} />
 
-      <div className="grid gap-4 md:grid-cols-2">
+      <div className="flex flex-col gap-3">
         <ChecksList checks={payload.checks} />
         <IssuesList
           issues={[
