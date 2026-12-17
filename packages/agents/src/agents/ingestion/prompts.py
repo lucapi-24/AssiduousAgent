@@ -27,7 +27,8 @@ Rules:
 - Extract every line of the income statement, balance sheet and cash flow statement on these \
 pages, for every period column shown. Also extract KPIs (customers, headcount, margins, \
 volumes, recurring revenue) and, from narrative pages, guidance, targets, funding and risks as \
-narrative facts.
+narrative facts. For a target or guidance, quote the whole sentence with its number and the \
+years it covers (e.g. "grow sales at a CAGR of no less than 50% from 2026 to 2030").
 - Use the consolidated group figures. Skip parent-company-only statements.
 - value: copy the number exactly as printed (digits and decimal point only, minus sign if the \
 number is in brackets or negative). Do not convert units. Set scale to how the column is \

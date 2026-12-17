@@ -122,7 +122,8 @@ describe("ScenariosView", () => {
     render(<ScenariosView payload={payload} onOverride={onOverride} />);
     fireEvent.click(screen.getByRole("button", { name: "Downside" }));
     expect(screen.getByText("Downside case in detail")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Revenue growth FY2027" }));
+    fireEvent.click(screen.getByRole("button", { name: "Revenue growth every year" }));
+    fireEvent.change(screen.getByLabelText("Applies to"), { target: { value: "year" } });
     fireEvent.change(screen.getByLabelText("New value (%)"), { target: { value: "5" } });
     fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "lost contract" } });
     fireEvent.click(screen.getByRole("button", { name: "Override and rebuild" }));

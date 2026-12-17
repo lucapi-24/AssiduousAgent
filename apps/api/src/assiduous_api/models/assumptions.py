@@ -4,6 +4,7 @@ from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import ForeignKey, Integer, Numeric, String, Text, UniqueConstraint
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from assiduous_api.db.base import Base, Timestamps, UUIDPrimaryKey
@@ -38,6 +39,11 @@ class Assumption(UUIDPrimaryKey, Timestamps, Base):
     rationale: Mapped[str] = mapped_column(Text)
     method: Mapped[str] = mapped_column(String(20))  # fin_engine.Method
     baseline: Mapped[Decimal | None] = mapped_column(MONEY)  # historical value, if changed
+    # A cited management target the base case climbs to by the fiscal year ``target_year``.
+    target_value: Mapped[Decimal | None] = mapped_column(MONEY)
+    target_year: Mapped[int | None] = mapped_column(Integer)
+    target_rationale: Mapped[str | None] = mapped_column(Text)
+    target_sources: Mapped[list[str] | None] = mapped_column(JSONB)  # ingestion fact ids
 
 
 class AssumptionSource(UUIDPrimaryKey, Base):

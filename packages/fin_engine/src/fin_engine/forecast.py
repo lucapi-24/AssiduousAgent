@@ -41,7 +41,14 @@ from decimal import Decimal
 from enum import StrEnum
 
 from fin_engine.checks import CheckResult
-from fin_engine.drivers import DRIVER_SPECS, PLAUSIBLE_DAYS, DriverKey, Unit
+from fin_engine.drivers import (
+    DRIVER_SPECS,
+    PLAUSIBLE_DAYS,
+    DriverKey,
+    Target,
+    Unit,
+    format_value,
+)
 from fin_engine.historicals import (
     FiscalYear,
     Issue,
@@ -58,6 +65,7 @@ ZERO = Decimal(0)
 ONE = Decimal(1)
 MONTHS = 12
 FORECAST_YEARS = 5
+RAMP_PRECISION = Decimal("0.0001")  # a ramped ratio to 0.01 pp
 # Stated policies used when no one has set the value (both flagged as defaults for review).
 DEFAULT_FUNDING_RATE = Decimal("0.10")  # unsecured growth debt; equity has no interest line
 DEFAULT_BUFFER_MONTHS = 1  # minimum cash: one month of operating costs
@@ -129,6 +137,7 @@ class InputOrigin(StrEnum):
     DEFAULT = "default"  # no driver: a stated fallback, flagged for review
     OVERRIDE = "override"  # typed by a person for this forecast
     SCENARIO = "scenario"  # the base value moved by a scenario's stated adjustment
+    RAMP = "ramp"  # climbs evenly from the driver to a cited management target
 
 
 @dataclass(frozen=True, slots=True)
@@ -401,6 +410,23 @@ def check_input(key: Input, value: Decimal) -> None:
         raise ValueError(msg)
 
 
+def target_ramp(
+    start: Decimal, target: Target, last_actual_year: int, years: Sequence[int]
+) -> list[Decimal]:
+    """Values that climb evenly from ``start`` to ``target.value`` by ``target.year``, then hold.
+
+    With a target year at or before the last actual year the target applies from the start.
+    """
+    steps = target.year - last_actual_year
+    if steps <= 0:
+        return [target.value for _ in years]
+    out = []
+    for year in years:
+        done = min(max(year - last_actual_year, 0), steps)
+        out.append((start + (target.value - start) * done / steps).quantize(RAMP_PRECISION))
+    return out
+
+
 def resolve_inputs(
     actual: FiscalYear,
     drivers: Mapping[DriverKey, Decimal],
@@ -408,31 +434,44 @@ def resolve_inputs(
     years: int = FORECAST_YEARS,
     overrides: Mapping[tuple[Input, str | None], Override] | None = None,
     h1_revenue_share: Decimal | None = None,
+    targets: Mapping[DriverKey, Target] | None = None,
 ) -> tuple[ForecastInputs, list[Issue]]:
     """A value per year for every input: an override, else the driver, else a stated fallback.
 
+    A driver with a management target climbs to it (``target_ramp``) instead of staying flat.
     An override keyed by ``(input, None)`` applies to every year; one keyed by a year label
     (``"FY2028"``) to that year only and wins over the all-years one.
     """
-    labels = tuple(fiscal_label(e) for e in forecast_year_ends(actual.end, years))
+    ends = forecast_year_ends(actual.end, years)
+    labels = tuple(fiscal_label(e) for e in ends)
     overrides = overrides or {}
+    targets = targets or {}
     fallbacks = _fallbacks(actual, drivers)
     values: dict[Input, tuple[InputValue, ...]] = {}
     issues: list[Issue] = []
     for key in Input:
         driver_key = DRIVER_INPUTS.get(key)
         driver = None if driver_key is None else drivers.get(driver_key)
-        if driver is not None:
-            base = InputValue(driver, InputOrigin.DRIVER)
+        target = None if driver_key is None else targets.get(driver_key)
+        if driver is not None and driver_key is not None and target is not None:
+            check_input(key, target.value)
+            note = (
+                f"Climbs from {format_value(driver_key, driver)} to the "
+                f"{format_value(driver_key, target.value)} target by {target.label}"
+            )
+            ramp = target_ramp(driver, target, actual.end.year, [e.year for e in ends])
+            base = [InputValue(v, InputOrigin.RAMP, note) for v in ramp]
+        elif driver is not None:
+            base = [InputValue(driver, InputOrigin.DRIVER)] * len(labels)
         else:
             fb = fallbacks[key]
-            base = InputValue(fb.value, InputOrigin.DEFAULT, fb.note)
+            base = [InputValue(fb.value, InputOrigin.DEFAULT, fb.note)] * len(labels)
             issues.append(Issue(fb.severity, f"{key.value}: {fb.note}"))
         row = []
-        for label in labels:
+        for label, value in zip(labels, base, strict=True):
             ov = overrides.get((key, label)) or overrides.get((key, None))
             if ov is None:
-                row.append(base)
+                row.append(value)
                 continue
             if not ov.reason.strip():
                 msg = "An override needs a reason"

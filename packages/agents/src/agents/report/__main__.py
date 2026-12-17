@@ -22,7 +22,7 @@ from agents.assumptions import run_stage as run_assumptions
 from agents.assumptions import stage_output as assumptions_output
 from agents.cache import CachedLLM
 from agents.facts import load_reports
-from agents.forecast import DriverInput, ForecastConfig
+from agents.forecast import ForecastConfig, driver_inputs
 from agents.forecast.__main__ import _plan_drivers
 from agents.llm import StructuredLLM
 from agents.providers import Provider, build_llm
@@ -52,7 +52,7 @@ async def _run(args: argparse.Namespace) -> Deck:
             records,
             AssumptionsConfig.for_provider(args.provider, model=args.model),
         )
-        drivers = {d.key: DriverInput(d.value, d.method.value) for d in assumptions.drivers}
+        drivers = driver_inputs(assumptions.drivers)
     scenarios = await run_scenarios(
         llm,
         historicals,

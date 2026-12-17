@@ -159,3 +159,72 @@ async def test_value_printed_in_the_cited_fact_counts_as_document(
     result = await run_stage(FakeLLM().queue(review), historicals, with_target, CONFIG)
     growth = next(d for d in result.drivers if d.key is DriverKey.REVENUE_GROWTH)
     assert (growth.value, growth.method, growth.warnings) == (Decimal("0.5"), Method.DOCUMENT, ())
+
+
+def _with_target_fact(records: list[FactRecord], quote: str) -> tuple[list[FactRecord], str]:
+    fact = records[0].fact.model_copy(
+        update={"kind": FactKind.NARRATIVE, "quote": quote, "text": "Senus 2030 growth target"}
+    )
+    record = dataclasses.replace(records[0], id=uuid.uuid4(), fact=fact)
+    with_target = [record, *records]
+    fid = next(k for k, r in evidence(with_target, CONFIG.max_evidence).items() if r is record)
+    return with_target, fid
+
+
+async def test_a_management_target_is_kept_beside_the_driver(
+    records: list[FactRecord], historicals: HistoricalsResult
+) -> None:
+    with_target, fid = _with_target_fact(
+        records,
+        "Senus 2030 is the Company's 5-year (2026 - 2030) strategy to grow sales at a compound "
+        "annual growth rate of no less than 50%.",
+    )
+    review = DriverReview(
+        proposals=[
+            DriverProposal(
+                driver=DriverKey.REVENUE_GROWTH,
+                value="50",
+                target_year=2030,
+                rationale="Senus 2030 strategy",
+                fact_ids=[fid],
+            )
+        ],
+        risks=[],
+    )
+    result = await run_stage(FakeLLM().queue(review), historicals, with_target, CONFIG)
+    growth = next(d for d in result.drivers if d.key is DriverKey.REVENUE_GROWTH)
+    assert growth.method is Method.HISTORICAL  # the driver keeps its computed value
+    assert growth.target is not None
+    assert (growth.target.value, growth.target.label) == (Decimal("0.5"), "FY2030")
+    assert not result.rejected
+    out = stage_output(result, with_target)
+    driver = next(d for d in out.payload["drivers"] if d["key"] == "revenue_growth")
+    assert driver["target"]["year"] == "FY2030"
+    assert str(with_target[0].id) in out.payload["sources"]
+
+
+@pytest.mark.parametrize(
+    ("value", "year", "error"),
+    [
+        ("60", 2030, "printed"),  # not the number in the quote
+        ("50", 2026, "must be after FY2026"),  # the last actual year
+        ("50", 2045, "within 10 years"),
+    ],
+)
+async def test_invalid_targets_are_rejected(
+    records: list[FactRecord], historicals: HistoricalsResult, value: str, year: int, error: str
+) -> None:
+    with_target, fid = _with_target_fact(records, "Revenue CAGR of no less than 50% to 2030")
+    proposal = DriverProposal(
+        driver=DriverKey.REVENUE_GROWTH,
+        value=value,
+        target_year=year,
+        rationale="target",
+        fact_ids=[fid],
+    )
+    review = DriverReview(proposals=[proposal], risks=[])
+    llm = FakeLLM().queue(review).queue(review)
+    result = await run_stage(llm, historicals, with_target, CONFIG)
+    growth = next(d for d in result.drivers if d.key is DriverKey.REVENUE_GROWTH)
+    assert growth.target is None
+    assert any(error in e for e in result.rejected)

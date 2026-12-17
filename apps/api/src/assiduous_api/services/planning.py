@@ -55,7 +55,7 @@ from assiduous_api.models import (
     User,
 )
 from assiduous_api.services.consolidation import fact_schema
-from fin_engine import DRIVER_SPECS, DriverKey, Line, Method, Override
+from fin_engine import DRIVER_SPECS, Driver, DriverKey, Line, Method, Override, Target
 from fin_engine.forecast import Input, check_input
 from fin_engine.scenarios import ScenarioName
 
@@ -162,7 +162,19 @@ async def approved_drivers(session: AsyncSession, run: PlanRun) -> dict[DriverKe
             Assumption.stage_run_id == stage_run.id, Assumption.scenario == Scenario.BASE
         )
     )
-    return {DriverKey(a.driver): DriverInput(a.value, a.method) for a in rows}
+    return {DriverKey(a.driver): DriverInput(a.value, a.method, _target(a)) for a in rows}
+
+
+def _target(a: Assumption) -> Target | None:
+    if a.target_value is None or a.target_year is None:
+        return None
+    return Target(
+        a.target_value, a.target_year, a.target_rationale or "", tuple(a.target_sources or ())
+    )
+
+
+def _driver_sources(driver: Driver) -> tuple[str, ...]:
+    return (*driver.sources, *(driver.target.sources if driver.target else ()))
 
 
 async def approved_plan(session: AsyncSession, run: PlanRun) -> ApprovedPlan:
@@ -486,13 +498,17 @@ async def _persist_drivers(
             rationale=driver.rationale,
             method=driver.method.value,
             baseline=driver.baseline,
+            target_value=None if driver.target is None else driver.target.value,
+            target_year=None if driver.target is None else driver.target.year,
+            target_rationale=None if driver.target is None else driver.target.rationale,
+            target_sources=None if driver.target is None else list(driver.target.sources),
         )
         session.add(assumption)
         await session.flush()
         # Growth rates cite the same rows for two years; store each passage once.
         cited = {
             (c.document_id, c.page, c.quote): c
-            for c in (by_id[s].citation() for s in driver.sources if s in by_id)
+            for c in (by_id[s].citation() for s in _driver_sources(driver) if s in by_id)
         }
         for citation in cited.values():
             session.add(

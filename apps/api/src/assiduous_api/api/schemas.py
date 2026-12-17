@@ -188,6 +188,12 @@ class DriverOverrideOut(_FromOrm):
     created_at: datetime
 
 
+class TargetOut(BaseModel):
+    value: Decimal
+    year: str  # fiscal year label, e.g. "FY2030"
+    rationale: str
+
+
 class DriverOut(BaseModel):
     driver: DriverKey
     description: str
@@ -195,6 +201,7 @@ class DriverOut(BaseModel):
     unit: str
     method: str
     baseline: Decimal | None
+    target: TargetOut | None = None
     rationale: str
     sources: list[SourceOut]
     overrides: list[DriverOverrideOut]

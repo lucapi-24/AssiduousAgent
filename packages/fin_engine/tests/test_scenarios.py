@@ -2,14 +2,22 @@ from decimal import Decimal
 
 import pytest
 
-from fin_engine import DriverKey, Override
-from fin_engine.forecast import FLine, Input, InputOrigin, build_forecast, resolve_inputs
+from fin_engine import DriverKey, Override, Target
+from fin_engine.forecast import (
+    FLine,
+    Input,
+    InputOrigin,
+    build_forecast,
+    resolve_inputs,
+    target_ramp,
+)
 from fin_engine.scenarios import (
     DEFAULT_ADJUSTMENTS,
     Adjustment,
     ScenarioName,
     ordering_checks,
     scenario_inputs,
+    with_targets,
 )
 from fin_engine.testing import SMALL_COMPANY_DRIVERS as DRIVERS
 from fin_engine.testing import small_company_year as last_year
@@ -111,3 +119,50 @@ def test_default_adjustments_are_symmetric() -> None:
     down = {a.input: a.delta for a in DEFAULT_ADJUSTMENTS[ScenarioName.DOWNSIDE]}
     assert up.keys() == down.keys()
     assert all(up[k] == -down[k] for k in up)
+
+
+TARGET = Target(D("0.5"), 2030, "Senus 2030: revenue CAGR of at least 50%", ("fact-1",))
+
+
+def test_a_target_ramps_the_base_case_and_holds_after_its_year() -> None:
+    base = base_inputs(targets={DriverKey.REVENUE_GROWTH: TARGET})
+    row = base.values[Input.REVENUE_GROWTH]
+    # From 20% in FY2026 to 50% by FY2030 in four even steps, then held for FY2031.
+    assert [v.value for v in row] == [D("0.275"), D("0.35"), D("0.425"), D("0.5"), D("0.5")]
+    assert {v.origin for v in row} == {InputOrigin.RAMP}
+    assert row[0].note == "Climbs from 20.0% to the 50.0% target by FY2030"
+
+
+def test_an_override_wins_over_the_ramp() -> None:
+    base = base_inputs(
+        targets={DriverKey.REVENUE_GROWTH: TARGET},
+        overrides={(Input.REVENUE_GROWTH, "FY2028"): Override(D("0.3"), "slower", "cfo")},
+    )
+    row = base.values[Input.REVENUE_GROWTH]
+    assert row[1].origin is InputOrigin.OVERRIDE
+    assert row[1].value == D("0.3")
+    assert row[0].origin is InputOrigin.RAMP
+
+
+def test_a_target_already_due_applies_from_the_first_year() -> None:
+    late = Target(D("0.5"), 2025, "old target", ("fact-1",))
+    assert target_ramp(D("0.2"), late, 2026, [2027, 2028]) == [D("0.5"), D("0.5")]
+
+
+def test_targets_set_the_upside_and_downside_levels() -> None:
+    targets = {DriverKey.REVENUE_GROWTH: TARGET}
+    base = base_inputs(targets=targets)
+    up_moves = with_targets(ScenarioName.UPSIDE, DRIVERS, targets)
+    down_moves = with_targets(ScenarioName.DOWNSIDE, DRIVERS, targets)
+    up = scenario_inputs(base, ScenarioName.UPSIDE, adjustments=up_moves)
+    down = scenario_inputs(base, ScenarioName.DOWNSIDE, adjustments=down_moves)
+    assert [up.at(Input.REVENUE_GROWTH, i) for i in range(5)] == [D("0.5")] * 5
+    assert [down.at(Input.REVENUE_GROWTH, i) for i in range(5)] == [D("0.2")] * 5
+    assert "management target of 50.0%" in up.values[Input.REVENUE_GROWTH][0].note
+    assert "without the climb to the FY2030 target" in down.values[Input.REVENUE_GROWTH][0].note
+    # The other adjustments still apply.
+    assert up.at(Input.GROSS_MARGIN, 0) == D("0.82")
+    assert with_targets(ScenarioName.BASE, DRIVERS, targets) == ()
+    assert (
+        with_targets(ScenarioName.UPSIDE, DRIVERS, {}) == DEFAULT_ADJUSTMENTS[ScenarioName.UPSIDE]
+    )

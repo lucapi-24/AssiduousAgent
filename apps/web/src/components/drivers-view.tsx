@@ -124,6 +124,11 @@ function DriverRow({
               was {formatDriverValue(d.unit, d.baseline)}
             </span>
           )}
+          {d.target && (
+            <span className="block text-xs font-medium text-emerald-800" title={d.target.rationale}>
+              target {formatDriverValue(d.unit, d.target.value)} by {d.target.year}
+            </span>
+          )}
         </td>
         <td className="py-2 pl-4" title={method.help}>
           <Badge tone={method.tone}>{method.label}</Badge>

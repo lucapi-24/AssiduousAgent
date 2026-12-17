@@ -60,6 +60,7 @@ _ORIGIN_LABELS = {
     "override": "Changed in review",
     "default": "Policy default",
     "scenario": "Scenario adjustment",
+    "ramp": "Climbs to management target",
 }
 # How an approved driver was set (fin_engine.Method values).
 _METHOD_LABELS = {
@@ -512,13 +513,19 @@ def assumptions_table(plan: ApprovedPlan, f: Figures) -> Table:
         values = {D(v["value"]) for v in spec["values"]}
         first = spec["values"][0]
         shown = input_value(D(first["value"]), spec["unit"], f.currency)
-        if len(values) > 1:
+        driver = drivers.get(key)
+        target: dict[str, Any] | None = driver.get("target") if driver else None
+        sources: list[str] = driver["sources"] if driver else []
+        if first["origin"] == "ramp" and target is not None:
+            level = input_value(D(target["value"]), spec["unit"], f.currency)
+            shown += f" rising to {level} by {target['year']}"
+            sources = target["sources"]
+        elif len(values) > 1:
             shown += " (varies by year)"
         origin = _ORIGIN_LABELS.get(first["origin"], first["origin"])
-        driver = drivers.get(key)
         if first["origin"] == "driver" and driver is not None:
             origin = _METHOD_LABELS.get(driver["method"], origin)
-        cited = _citation(plan, driver["sources"]) if driver else ""
+        cited = _citation(plan, sources) if sources else ""
         rows.append(Row(label=_INPUT_LABELS.get(key, key), cells=[shown, origin, cited or NONE]))
     return Table(
         columns=["Assumption (base case)", "Value", "Set by", "Source"],

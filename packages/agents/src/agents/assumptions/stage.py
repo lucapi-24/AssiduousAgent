@@ -35,13 +35,16 @@ from fin_engine import (
     DriverKey,
     Method,
     Override,
+    Target,
     Unit,
     apply_document_value,
     apply_override,
+    apply_target,
     baseline_drivers,
 )
 
 HUNDRED = Decimal(100)
+MAX_TARGET_HORIZON = 10  # years after the last actual year
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,7 +92,13 @@ def _render(
     facts: Mapping[str, FactRecord],
     errors: Sequence[str],
 ) -> str:
-    lines = [f"Currency: {historicals.currency or 'unknown'}", "", "## Drivers (computed)"]
+    last = historicals.historicals.years[-1].label
+    lines = [
+        f"Currency: {historicals.currency or 'unknown'}",
+        f"Last actual year: {last}; the forecast starts the year after",
+        "",
+        "## Drivers (computed)",
+    ]
     for d in drivers:
         spec = DRIVER_SPECS[d.key]
         warn = f" WARNING: {'; '.join(d.warnings)}" if d.warnings else ""
@@ -140,10 +149,36 @@ def _parse_value(proposal: DriverProposal) -> Decimal:
     return value
 
 
+def _apply_target(
+    proposal: DriverProposal,
+    value: Decimal,
+    cited: Sequence[FactRecord],
+    drivers: dict[DriverKey, Driver],
+    last_year: int,
+) -> str | None:
+    name = proposal.driver.value
+    year = proposal.target_year
+    assert year is not None  # noqa: S101 - the caller checks
+    if not last_year < year <= last_year + MAX_TARGET_HORIZON:
+        return f"{name}: target year {year} must be after FY{last_year} and within 10 years"
+    if not _printed_in(value, proposal.driver, cited):
+        return f"{name}: a target must be a number printed in the cited evidence"
+    current = drivers.get(proposal.driver)
+    if current is None:
+        return f"{name}: no computed value for the target to climb from"
+    target = Target(value, year, proposal.rationale, tuple(str(r.id) for r in cited))
+    try:
+        drivers[proposal.driver] = apply_target(current, target)
+    except ValueError as exc:
+        return f"{name}: {exc}"
+    return None
+
+
 def _apply_proposal(
     proposal: DriverProposal,
     drivers: dict[DriverKey, Driver],
     facts: Mapping[str, FactRecord],
+    last_year: int,
 ) -> str | None:
     """Apply a valid proposal in place; return the reason it is invalid otherwise."""
     name = proposal.driver.value
@@ -157,6 +192,8 @@ def _apply_proposal(
     except InvalidOperation:
         return f"{name}: value {proposal.value!r} is not a number"
     cited = [facts[i] for i in proposal.fact_ids]
+    if proposal.target_year is not None:
+        return _apply_target(proposal, value, cited, drivers, last_year)
     sources = [str(r.id) for r in cited]
     method = Method.DOCUMENT if _printed_in(value, proposal.driver, cited) else Method.JUDGEMENT
     current = drivers.get(proposal.driver) or Driver(
@@ -181,17 +218,23 @@ def _apply_proposal(
 
 
 def _apply_review(
-    review: DriverReview, baseline: Sequence[Driver], facts: Mapping[str, FactRecord]
+    review: DriverReview,
+    baseline: Sequence[Driver],
+    facts: Mapping[str, FactRecord],
+    last_year: int,
 ) -> tuple[list[Driver], list[Risk], list[str]]:
     drivers = {d.key: d for d in baseline}
     errors = []
-    seen: set[DriverKey] = set()
-    for proposal in review.proposals:
-        if proposal.driver in seen:
+    seen: set[tuple[DriverKey, bool]] = set()
+    # Values first, so a target attaches to the driver's final value.
+    proposals = sorted(review.proposals, key=lambda p: p.target_year is not None)
+    for proposal in proposals:
+        kind = (proposal.driver, proposal.target_year is not None)
+        if kind in seen:
             errors.append(f"{proposal.driver.value}: proposed more than once")
             continue
-        seen.add(proposal.driver)
-        error = _apply_proposal(proposal, drivers, facts)
+        seen.add(kind)
+        error = _apply_proposal(proposal, drivers, facts, last_year)
         if error:
             errors.append(error)
     risks = []
@@ -233,7 +276,9 @@ async def run_stage(
             effort=config.effort,
         )
         result.usage.append(answer.usage)
-        result.drivers, result.risks, errors = _apply_review(answer.output, baseline, facts)
+        result.drivers, result.risks, errors = _apply_review(
+            answer.output, baseline, facts, historicals.historicals.years[-1].end.year
+        )
         if not errors:
             break
     result.rejected = errors
@@ -280,6 +325,14 @@ def payload(result: AssumptionsResult) -> dict[str, Any]:
             "sources": list(d.sources),
             "basis": list(d.basis),
             "warnings": list(d.warnings),
+            "target": None
+            if d.target is None
+            else {
+                "value": str(d.target.value),
+                "year": d.target.label,
+                "rationale": d.target.rationale,
+                "sources": list(d.target.sources),
+            },
             "override": None
             if d.override is None
             else {
@@ -299,6 +352,7 @@ def payload(result: AssumptionsResult) -> dict[str, Any]:
 def stage_output(result: AssumptionsResult, records: Sequence[FactRecord]) -> StageOutput:
     by_id = {str(r.id): r for r in records}
     sources = [s for d in result.drivers for s in d.sources]
+    sources += [s for d in result.drivers if d.target for s in d.target.sources]
     sources += [s for r in result.risks for s in r.sources]
     check = citation_check(result.drivers, records)
     warnings = [f"{d.key.value}: {w}" for d in result.drivers for w in d.warnings]

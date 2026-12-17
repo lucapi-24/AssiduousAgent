@@ -26,6 +26,7 @@ from assiduous_api.api.schemas import (
     ScenarioOverrideIn,
     SourceOut,
     StageRunOut,
+    TargetOut,
 )
 from assiduous_api.models import (
     AgentEvent,
@@ -274,6 +275,13 @@ async def _drivers(session: SessionDep, run: PlanRun) -> list[DriverOut]:
                 unit=a.unit,
                 method=a.method,
                 baseline=a.baseline,
+                target=None
+                if a.target_value is None or a.target_year is None
+                else TargetOut(
+                    value=a.target_value,
+                    year=f"FY{a.target_year}",
+                    rationale=a.target_rationale or "",
+                ),
                 rationale=a.rationale,
                 sources=[SourceOut.model_validate(s) for s in sources[a.id]],
                 overrides=[DriverOverrideOut.model_validate(o) for o in overrides[a.id]],

@@ -163,6 +163,10 @@ years from the closing balance sheet of the last historical year. No LLM touches
 
 - **Inputs:** one value per year for each input: a person's override for that year (or for all
   years), else the approved driver, else a stated fallback shown as `default` for review.
+  A driver with a cited management target (e.g. Senus 2030: revenue CAGR of at least 50% to
+  FY2030) climbs evenly from its computed value to the target by the target's year and holds
+  it after, shown as `ramp`. The assumptions agent proposes a target only when its number is
+  printed in the cited evidence; code checks it, as for any driver.
   Three policies complete them, shown as `default` until someone sets them: `minimum_cash`
   (one month of operating costs), `equity_funding_share` (100%: shortfalls are funded with new
   shares; 0% funds them with debt) and `funding_interest_rate` (10%, on the debt part only).
@@ -213,6 +217,8 @@ the same engine, so every case ties and is checked like the base:
 - **Upside / downside** move the base inputs by stated, symmetric adjustments in every year:
   revenue growth ±10 pp, gross margin ±2 pp, operating cost growth ∓5 pp, debtor days ∓10
   (kept within each input's range). They are labelled `scenario` next to each value. A
+  A driver with a management target replaces its adjustment: the upside runs at the target
+  every year and the downside at the driver's computed value, without the climb. A
   person's override for that case (one year or all, with a reason) wins over the adjustment,
   e.g. funding the downside with debt (`equity_funding_share` = 0).
 - **Comparison:** last-year revenue, EBITDA, margin, net income and equity; when EBITDA turns

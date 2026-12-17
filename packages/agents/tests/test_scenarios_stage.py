@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
 
@@ -12,7 +13,7 @@ from agents.historicals import HistoricalsResult, build_stage
 from agents.scenarios import run_stage, stage_output
 from agents.scenarios.stage import facts, metrics
 from agents.testing import FakeLLM
-from fin_engine import DriverKey, Override, baseline_drivers
+from fin_engine import DriverKey, Override, Target, baseline_drivers
 from fin_engine.forecast import FLine, Input, InputOrigin
 from fin_engine.scenarios import ScenarioName
 
@@ -134,3 +135,25 @@ async def test_a_failing_model_leaves_the_cases_standing(
     result = await run_stage(FakeLLM(), historicals, drivers, records, config=CONFIG)
     assert all(c.forecast.passed for c in result.cases.values())
     assert any(n.startswith("Commentary unavailable") for n in result.notes)
+
+
+async def test_a_target_sets_the_upside_ramps_the_base_and_leaves_the_downside(
+    records: list[FactRecord],
+    historicals: HistoricalsResult,
+    drivers: dict[DriverKey, DriverInput],
+) -> None:
+    target = Target(D("0.5"), 2030, "Senus 2030", (str(records[0].id),))
+    growth = drivers[DriverKey.REVENUE_GROWTH]
+    with_target = {**drivers, DriverKey.REVENUE_GROWTH: replace(growth, target=target)}
+    result = await run_stage(None, historicals, with_target, records)
+    rows = {s: result.cases[s].forecast.inputs.values[Input.REVENUE_GROWTH] for s in ScenarioName}
+    assert [v.value for v in rows[ScenarioName.UPSIDE]] == [D("0.5")] * 5
+    assert {v.value for v in rows[ScenarioName.DOWNSIDE]} == {growth.value}
+    base = [v.value for v in rows[ScenarioName.BASE]]
+    assert growth.value < base[0] < base[2] < base[3] == D("0.5")
+    assert all(c.passed for c in result.ordering)
+    out = stage_output(result, records)
+    assert str(records[0].id) in out.payload["sources"]
+    upside = next(s for s in out.payload["scenarios"] if s["name"] == "upside")
+    level = next(a for a in upside["adjustments"] if a["input"] == "revenue_growth")
+    assert level["level"] == "0.5"

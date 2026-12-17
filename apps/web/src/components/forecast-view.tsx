@@ -16,6 +16,7 @@ import type {
   ForecastPayload,
   ForecastPeriod,
   ForecastStatement,
+  InputOrigin,
 } from "@/lib/types";
 
 import { ChecksList, IssuesList } from "./checks-list";
@@ -55,16 +56,19 @@ const BUDGET_LINES = [
   "funding_facility",
 ];
 
-const ORIGIN: Record<string, { tone: Tone; label: string }> = {
-  driver: { tone: "neutral", label: "driver" },
-  default: { tone: "warn", label: "default" },
-  override: { tone: "info", label: "override" },
-  scenario: { tone: "good", label: "scenario" },
+// How each value was set, with the shading of values that differ from the approved driver.
+const ORIGIN: Record<InputOrigin, { tone: Tone; label: string; cell: string }> = {
+  driver: { tone: "neutral", label: "approved driver", cell: "" },
+  ramp: { tone: "good", label: "climbs to target", cell: "bg-emerald-50" },
+  default: { tone: "warn", label: "default", cell: "bg-amber-50" },
+  override: { tone: "info", label: "override", cell: "bg-sky-50" },
+  scenario: { tone: "good", label: "scenario", cell: "bg-emerald-50" },
 };
 
 interface Selected {
   input: ForecastInput;
   year: string;
+  allYears: boolean; // the row has one value for every year
 }
 
 export function ForecastView({
@@ -202,6 +206,11 @@ export function ForecastSummary({ payload }: { payload: ForecastPayload }) {
   );
 }
 
+function sameEveryYear(input: ForecastInput): boolean {
+  const [first, ...rest] = input.values;
+  return rest.every((v) => v.value === first.value && v.origin === first.origin);
+}
+
 function InputsTable({
   inputs,
   years,
@@ -216,12 +225,16 @@ function InputsTable({
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-sm tabular-nums">
-        <caption className="pb-2 text-left font-semibold">
-          Inputs <span className="font-normal text-zinc-500">(click a value to change it)</span>
+        <caption className="pb-2 text-left">
+          <span className="font-semibold">Inputs</span>{" "}
+          <span className="text-zinc-500">
+            Click a value to change it. Shaded values differ from the approved driver.
+          </span>
         </caption>
         <thead>
           <tr className="border-b border-zinc-200">
             <th className="py-2 text-left font-medium">Input</th>
+            <th className="py-2 pl-4 text-left font-medium">Source</th>
             {years.map((y) => (
               <th key={y} className="py-2 text-right font-medium">
                 {y}
@@ -230,37 +243,64 @@ function InputsTable({
           </tr>
         </thead>
         <tbody>
-          {inputs.map((input) => (
-            <tr key={input.key} className="border-b border-zinc-100">
-              <td className="py-1 pr-4">
-                {humanise(input.key)}
-                {input.driver_method === "judgement" && (
-                  <span className="ml-2">
-                    <Badge tone="warn">model judgement</Badge>
+          {inputs.map((input) => {
+            const name = humanise(input.key);
+            const origins = [...new Set(input.values.map((v) => v.origin))];
+            const isSelected = (year: string) =>
+              selected?.input.key === input.key && selected.year === year;
+            const cell = (year: string, label: string, allYears: boolean, text: string) => (
+              <button
+                onClick={() =>
+                  onSelect(isSelected(year) ? null : { input, year, allYears })
+                }
+                aria-label={label}
+                className={`rounded px-1 hover:bg-zinc-100 ${isSelected(year) ? "ring-1 ring-zinc-400" : ""}`}
+              >
+                {text}
+              </button>
+            );
+            return (
+              <tr key={input.key} className="border-b border-zinc-100 align-top">
+                <td className="py-1.5 pr-4">
+                  <span className="font-medium">{name}</span>
+                  <span className="block text-xs text-zinc-500">{input.description}</span>
+                </td>
+                <td className="py-1.5 pl-4">
+                  <span className="flex flex-wrap gap-1">
+                    {origins.map((o) => (
+                      <Badge key={o} tone={ORIGIN[o].tone}>
+                        {ORIGIN[o].label}
+                      </Badge>
+                    ))}
+                    {input.driver_method === "judgement" && (
+                      <Badge tone="warn">model judgement</Badge>
+                    )}
                   </span>
-                )}
-              </td>
-              {input.values.map((v) => {
-                const isSelected = selected?.input.key === input.key && selected.year === v.year;
-                return (
-                  <td key={v.year} className="py-1 text-right">
-                    <button
-                      onClick={() => onSelect(isSelected ? null : { input, year: v.year })}
-                      aria-label={`${humanise(input.key)} ${v.year}`}
-                      className={`rounded px-1 hover:bg-zinc-100 ${isSelected ? "ring-1 ring-zinc-400" : ""}`}
-                    >
-                      {formatDriverValue(input.unit, v.value)}
-                      {v.origin !== "driver" && (
-                        <span className="ml-1">
-                          <Badge tone={ORIGIN[v.origin].tone}>{ORIGIN[v.origin].label}</Badge>
-                        </span>
-                      )}
-                    </button>
+                </td>
+                {sameEveryYear(input) ? (
+                  <td colSpan={years.length} className="py-1.5 text-center text-zinc-700">
+                    {cell(
+                      input.values[0].year,
+                      `${name} every year`,
+                      true,
+                      `${formatDriverValue(input.unit, input.values[0].value)} every year`,
+                    )}
                   </td>
-                );
-              })}
-            </tr>
-          ))}
+                ) : (
+                  input.values.map((v) => (
+                    <td key={v.year} className={`py-1.5 text-right ${ORIGIN[v.origin].cell}`}>
+                      {cell(
+                        v.year,
+                        `${name} ${v.year}`,
+                        false,
+                        formatDriverValue(input.unit, v.value),
+                      )}
+                    </td>
+                  ))
+                )}
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>
@@ -307,10 +347,11 @@ function InputEditor({
       className="rounded-lg border border-zinc-200 p-4"
     >
       <h3 className="font-semibold">
-        {humanise(input.key)} · {year}
+        {humanise(input.key)} · {selected.allYears ? "every year" : year}
       </h3>
       <p className="text-sm text-zinc-600">
-        {input.description}. {formatDriverValue(input.unit, current.value)} · {current.origin}
+        {input.description}. {formatDriverValue(input.unit, current.value)} ·{" "}
+        {ORIGIN[current.origin].label}
         {input.driver_method && current.origin === "driver" && ` (${input.driver_method})`}
         {current.note && ` · ${current.note}`}
         {current.override && ` · by ${current.override.author}`}
@@ -330,7 +371,7 @@ function InputEditor({
             Applies to
             <select
               name="scope"
-              defaultValue="year"
+              defaultValue={selected.allYears ? "all" : "year"}
               className="rounded-md border border-zinc-300 px-2 py-1.5"
             >
               <option value="year">{year} only</option>

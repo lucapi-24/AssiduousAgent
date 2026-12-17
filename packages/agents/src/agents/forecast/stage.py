@@ -28,7 +28,7 @@ from agents.historicals import HistoricalsResult, statement_tolerance
 from agents.ingestion.schemas import CanonicalKey, FactKind, Statement
 from agents.ingestion.verify import SOURCE_PRIORITY
 from agents.llm import LLMUsage, StructuredLLM, TextPart
-from fin_engine import DriverKey, Line, Override, Severity, Unit
+from fin_engine import Driver, DriverKey, Line, Override, Severity, Target, Unit
 from fin_engine.forecast import (
     DRIVER_INPUTS,
     INPUT_SPECS,
@@ -54,6 +54,7 @@ class DriverInput:
 
     value: Decimal
     method: str  # fin_engine.Method value
+    target: Target | None = None  # a cited management target the base case climbs to
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,6 +111,36 @@ def h1_revenue_share(
 # --- Build -----------------------------------------------------------------------------------
 
 
+def driver_inputs(drivers: Sequence[Driver]) -> dict[DriverKey, DriverInput]:
+    """The forecast's view of the assumptions stage's drivers."""
+    return {d.key: DriverInput(d.value, d.method.value, d.target) for d in drivers}
+
+
+def driver_inputs_from_payload(
+    drivers: Sequence[Mapping[str, Any]],
+) -> dict[DriverKey, DriverInput]:
+    """The same, from the assumptions stage's stored payload."""
+    out = {}
+    for d in drivers:
+        t = d.get("target")
+        target = (
+            None
+            if not t
+            else Target(
+                Decimal(t["value"]),
+                int(str(t["year"]).removeprefix("FY")),
+                t.get("rationale", ""),
+                tuple(t.get("sources", ())),
+            )
+        )
+        out[DriverKey(d["key"])] = DriverInput(Decimal(d["value"]), d["method"], target)
+    return out
+
+
+def targets(drivers: Mapping[DriverKey, DriverInput]) -> dict[DriverKey, Target]:
+    return {key: d.target for key, d in drivers.items() if d.target is not None}
+
+
 def build(
     historicals: HistoricalsResult,
     drivers: Mapping[DriverKey, DriverInput],
@@ -129,6 +160,7 @@ def build(
         {key: d.value for key, d in drivers.items()},
         overrides=overrides,
         h1_revenue_share=h1.share if h1 else None,
+        targets=targets(drivers),
     )
     forecast = build_forecast(actual, inputs, tolerance=statement_tolerance(records))
     notes = [i.message for i in issues if i.severity is not Severity.INFO]
@@ -482,6 +514,7 @@ def payload(result: ForecastResult) -> dict[str, Any]:
 def stage_output(result: ForecastResult, records: Sequence[FactRecord]) -> StageOutput:
     by_id = {str(r.id): r for r in records}
     sources = [result.h1.source] if result.h1 else []
+    sources += [s for t in targets(result.drivers).values() for s in t.sources]
     warnings = [i.message for i in result.forecast.issues if i.severity is not Severity.INFO]
     warnings += result.notes
     warnings += [f"Commentary point dropped: {e}" for e in result.rejected]

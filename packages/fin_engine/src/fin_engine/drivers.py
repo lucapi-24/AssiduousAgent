@@ -119,6 +119,25 @@ DRIVER_SPECS: dict[DriverKey, DriverSpec] = {
 
 
 @dataclass(frozen=True, slots=True)
+class Target:
+    """A value management aims to reach by a fiscal year (e.g. revenue CAGR of 50% to FY2030).
+
+    It does not replace the driver: the base case climbs from the driver's value to the target
+    by ``year``, the upside case runs at the target and the downside case at the driver's value.
+    The number must be printed in the cited documents.
+    """
+
+    value: Decimal
+    year: int  # last fiscal year of the target, e.g. 2030 for FY2030
+    rationale: str
+    sources: tuple[str, ...]
+
+    @property
+    def label(self) -> str:
+        return f"FY{self.year}"
+
+
+@dataclass(frozen=True, slots=True)
 class Driver:
     key: DriverKey
     value: Decimal
@@ -129,6 +148,7 @@ class Driver:
     baseline: Decimal | None = None  # historical value, kept when a later layer changes it
     warnings: tuple[str, ...] = ()
     override: Override | None = None
+    target: Target | None = None
 
     @property
     def unit(self) -> Unit:
@@ -171,7 +191,7 @@ def _sources(years: Sequence[FiscalYear], lines: Sequence[Line]) -> tuple[str, .
     return tuple(seen)
 
 
-def _fmt(key: DriverKey, value: Decimal) -> str:
+def format_value(key: DriverKey, value: Decimal) -> str:
     unit = DRIVER_SPECS[key].unit
     if unit is Unit.RATIO:
         return f"{value * 100:.1f}%"
@@ -195,12 +215,13 @@ def baseline_drivers(historicals: Historicals, kpis: Sequence[YearKpis]) -> list
         lines = KPI_INPUTS[_FROM_KPI[key]] if key in _FROM_KPI else (_FROM_LINE[key],)
         warnings: list[str] = []
         prior_value = _value_at(key, index - 1, years, kpis) if index else None
-        rationale = f"{DRIVER_SPECS[key].description} in {year.label}: {_fmt(key, value)}"
+        rationale = f"{DRIVER_SPECS[key].description} in {year.label}: {format_value(key, value)}"
         if prior_value is not None and prior:
-            rationale += f" ({prior.label}: {_fmt(key, prior_value)})"
+            rationale += f" ({prior.label}: {format_value(key, prior_value)})"
             if _volatile(value, prior_value):
                 warnings.append(
-                    f"Moved from {_fmt(key, prior_value)} to {_fmt(key, value)} in one year; "
+                    f"Moved from {format_value(key, prior_value)} to "
+                    f"{format_value(key, value)} in one year; "
                     "check whether the latest year is representative"
                 )
         driver = Driver(
@@ -235,9 +256,13 @@ def _sanity(
             return driver
         value = abs(da) / revenue
         why = (
-            f"{year.label} investment of {_fmt(key, raw)} of revenue looks one-off"
-            + (f" ({prior.label}: {_fmt(key, prior_value)})" if prior and prior_value else "")
-            + f"; held at the depreciation and amortisation level ({_fmt(key, value)}), "
+            f"{year.label} investment of {format_value(key, raw)} of revenue looks one-off"
+            + (
+                f" ({prior.label}: {format_value(key, prior_value)})"
+                if prior and prior_value
+                else ""
+            )
+            + f"; held at the depreciation and amortisation level ({format_value(key, value)}), "
             "which keeps the asset base"
         )
         lines: tuple[Line, ...] = (Line.DEPRECIATION_AMORTISATION, Line.REVENUE)
@@ -248,7 +273,8 @@ def _sanity(
         value = prior_value if usable_prior and prior_value is not None else POLICY_DAYS
         source = f"{prior.label} value" if usable_prior and prior else "60 days, a common term"
         why = (
-            f"{_fmt(key, raw)} in {year.label} is beyond normal trade terms (the balance likely "
+            f"{format_value(key, raw)} in {year.label} is beyond normal trade terms (the balance "
+            "likely "
             f"includes other items); {source} used instead"
         )
         lines = ()
@@ -318,6 +344,17 @@ def apply_document_value(
         sources=tuple(dict.fromkeys(sources)),
         baseline=driver.baseline if driver.baseline is not None else driver.value,
     )
+
+
+def apply_target(driver: Driver, target: Target) -> Driver:
+    """Attach a cited management target; the driver's own value is unchanged."""
+    if not target.sources:
+        msg = "A target must cite at least one source"
+        raise ValueError(msg)
+    if not driver.in_bounds(target.value):
+        msg = f"{target.value} is outside the allowed range for {driver.key}"
+        raise ValueError(msg)
+    return replace(driver, target=target)
 
 
 def apply_override(driver: Driver, override: Override) -> Driver:

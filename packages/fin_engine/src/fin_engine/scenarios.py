@@ -22,7 +22,9 @@ from decimal import Decimal
 from enum import StrEnum
 from itertools import pairwise
 
+from fin_engine.drivers import DRIVER_SPECS, DriverKey, Target, format_value
 from fin_engine.forecast import (
+    DRIVER_INPUTS,
     INPUT_SPECS,
     FLine,
     Forecast,
@@ -35,6 +37,8 @@ from fin_engine.forecast import (
 from fin_engine.historicals import Override
 from fin_engine.money import TOLERANCE
 
+ZERO = Decimal(0)
+
 
 class ScenarioName(StrEnum):
     BASE = "base"
@@ -44,11 +48,16 @@ class ScenarioName(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class Adjustment:
-    """A change to one input in every forecast year: ``delta`` is added to the base value."""
+    """A change to one input in every forecast year.
+
+    ``delta`` is added to the base value; with ``level`` set the input takes that value instead
+    (a management target, or the driver without its climb to the target).
+    """
 
     input: Input
     delta: Decimal
     note: str
+    level: Decimal | None = None
 
 
 D = Decimal
@@ -67,6 +76,45 @@ DEFAULT_ADJUSTMENTS: Mapping[ScenarioName, tuple[Adjustment, ...]] = {
         Adjustment(Input.DEBTOR_DAYS, D(10), "Downside: customers pay 10 days later"),
     ),
 }
+
+
+def with_targets(
+    scenario: ScenarioName,
+    drivers: Mapping[DriverKey, Decimal],
+    targets: Mapping[DriverKey, Target],
+    adjustments: Sequence[Adjustment] | None = None,
+) -> tuple[Adjustment, ...]:
+    """The scenario's adjustments, with cited management targets setting the cases' levels.
+
+    For a driver with a target the base case climbs to it (see ``target_ramp``); the upside
+    runs at the target every year and the downside stays at the driver's value, in place of the
+    symmetric adjustment of that input.
+    """
+    if adjustments is None:
+        adjustments = DEFAULT_ADJUSTMENTS[scenario]
+    if scenario is ScenarioName.BASE:
+        return tuple(adjustments)
+    levels: dict[Input, Adjustment] = {}
+    for key, target in targets.items():
+        driver = drivers.get(key)
+        input_key = next((i for i, k in DRIVER_INPUTS.items() if k is key), None)
+        if driver is None or input_key is None:
+            continue
+        what = DRIVER_SPECS[key].description.lower()
+        if scenario is ScenarioName.UPSIDE:
+            note = (
+                f"Upside: {what} at the management target of "
+                f"{format_value(key, target.value)} every year"
+            )
+            levels[input_key] = Adjustment(input_key, ZERO, note, target.value)
+        else:
+            note = (
+                f"Downside: {what} stays at {format_value(key, driver)}, "
+                f"without the climb to the {target.label} target"
+            )
+            levels[input_key] = Adjustment(input_key, ZERO, note, driver)
+    kept = tuple(a for a in adjustments if a.input not in levels)
+    return (*kept, *levels.values())
 
 
 def _clamp(key: Input, value: Decimal) -> Decimal:
@@ -106,7 +154,8 @@ def scenario_inputs(
                 check_input(key, ov.amount)
                 adjusted.append(InputValue(ov.amount, InputOrigin.OVERRIDE, ov.reason, ov))
             elif (move := moves.get(key)) is not None:
-                moved = _clamp(key, value.value + move.delta)
+                level = move.level if move.level is not None else value.value + move.delta
+                moved = _clamp(key, level)
                 adjusted.append(InputValue(moved, InputOrigin.SCENARIO, move.note))
             else:
                 adjusted.append(value)

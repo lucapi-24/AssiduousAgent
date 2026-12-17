@@ -12,7 +12,6 @@ import argparse
 import asyncio
 import json
 import logging
-from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +20,14 @@ from agents.assumptions import AssumptionsConfig
 from agents.assumptions import run_stage as run_assumptions
 from agents.cache import CachedLLM
 from agents.facts import FactRecord, load_reports
-from agents.forecast import DriverInput, ForecastConfig, run_stage, stage_output
+from agents.forecast import (
+    DriverInput,
+    ForecastConfig,
+    driver_inputs,
+    driver_inputs_from_payload,
+    run_stage,
+    stage_output,
+)
 from agents.llm import StructuredLLM
 from agents.providers import Provider, build_llm
 from fin_engine import DriverKey
@@ -66,10 +72,7 @@ def _print(forecast: Forecast, currency: str | None) -> None:
 
 def _plan_drivers(path: Path) -> dict[DriverKey, DriverInput]:
     plan: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
-    return {
-        DriverKey(d["key"]): DriverInput(Decimal(d["value"]), d["method"])
-        for d in plan["assumptions"]["payload"]["drivers"]
-    }
+    return driver_inputs_from_payload(plan["assumptions"]["payload"]["drivers"])
 
 
 async def _run(records: list[FactRecord], args: argparse.Namespace) -> dict[str, Any]:
@@ -85,7 +88,7 @@ async def _run(records: list[FactRecord], args: argparse.Namespace) -> dict[str,
     else:
         config = AssumptionsConfig.for_provider(args.provider, model=args.model)
         assumptions = await run_assumptions(llm, historicals, records, config)
-        drivers = {d.key: DriverInput(d.value, d.method.value) for d in assumptions.drivers}
+        drivers = driver_inputs(assumptions.drivers)
     result = await run_stage(
         llm,
         historicals,

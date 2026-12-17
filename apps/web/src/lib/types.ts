@@ -156,6 +156,8 @@ export interface Driver {
   unit: "ratio" | "days" | "amount" | "count";
   method: DriverMethod;
   baseline: string | null;
+  // A cited management target the base case climbs to; absent before targets were stored.
+  target?: { value: string; year: string; rationale: string } | null;
   rationale: string;
   sources: Citation[];
   overrides: DriverOverride[];
@@ -171,7 +173,7 @@ export interface ForecastPeriod {
   values: Record<string, string>;
 }
 
-export type InputOrigin = "driver" | "default" | "override" | "scenario";
+export type InputOrigin = "driver" | "ramp" | "default" | "override" | "scenario";
 
 export interface ForecastInputValue {
   year: string;

@@ -97,7 +97,11 @@ describe("ForecastView", () => {
     expect(screen.getByText("cash runs out in Jan 2027")).toBeInTheDocument();
     expect(screen.getByText("Revenue reaches €1.44m in FY2028.")).toBeInTheDocument();
     expect(screen.getByText("model judgement")).toBeInTheDocument();
-    expect(screen.getAllByText("default")).toHaveLength(2);
+    expect(screen.getByText("default")).toBeInTheDocument();
+    // One value for every year is shown once.
+    expect(screen.getByRole("button", { name: "Creditor days every year" })).toHaveTextContent(
+      "0 days every year",
+    );
     const budget = screen.getByText(/Monthly budget FY2027/).closest("table")!;
     expect(within(budget).getByText("Jul 2026")).toBeInTheDocument();
   });
@@ -105,9 +109,9 @@ describe("ForecastView", () => {
   it("overrides an input for every year, converting percent to a fraction", async () => {
     const onOverride = vi.fn().mockResolvedValue(undefined);
     render(<ForecastView payload={payload} onOverride={onOverride} />);
-    fireEvent.click(screen.getByRole("button", { name: "Revenue growth FY2028" }));
+    fireEvent.click(screen.getByRole("button", { name: "Revenue growth every year" }));
+    expect(screen.getByLabelText("Applies to")).toHaveValue("all");
     fireEvent.change(screen.getByLabelText("New value (%)"), { target: { value: "35" } });
-    fireEvent.change(screen.getByLabelText("Applies to"), { target: { value: "all" } });
     fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "2030 target" } });
     fireEvent.click(screen.getByRole("button", { name: "Override and rebuild" }));
     await vi.waitFor(() =>
@@ -118,5 +122,26 @@ describe("ForecastView", () => {
         reason: "2030 target",
       }),
     );
+  });
+
+  it("shows a climb to a target year by year, shaded", () => {
+    const ramp: ForecastPayload = {
+      ...payload,
+      inputs: [
+        {
+          ...payload.inputs[0],
+          driver_method: "historical",
+          values: [
+            { year: "FY2027", value: "0.275", origin: "ramp", note: "Climbs", override: null },
+            { year: "FY2028", value: "0.35", origin: "ramp", note: "Climbs", override: null },
+          ],
+        },
+      ],
+    };
+    render(<ForecastView payload={ramp} />);
+    expect(screen.getByText("climbs to target")).toBeInTheDocument();
+    const cell = screen.getByRole("button", { name: "Revenue growth FY2028" });
+    expect(cell).toHaveTextContent("35");
+    expect(cell.closest("td")).toHaveClass("bg-emerald-50");
   });
 });

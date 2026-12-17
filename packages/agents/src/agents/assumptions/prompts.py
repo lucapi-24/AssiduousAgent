@@ -8,8 +8,14 @@ You receive: the drivers computed from the company's historical statements (with
 behind them) and a list of evidence facts extracted from the company's documents (guidance, \
 targets, strategy, funding, risks, KPIs), each with an id such as F3.
 
+Management targets over several years (e.g. "revenue CAGR of no less than 50% from 2026 to \
+2030") are proposals with target_year set to the year they end: the forecast's base case \
+climbs from the computed value to the target, the upside runs at the target and the downside \
+at the computed value. Do not also change the driver's value for the same target. A target \
+must be a number printed in the evidence.
+
 Propose a different value for a driver only when the evidence supports it, for example:
-- management guidance or a target (e.g. "revenue CAGR of 50%" supports revenue growth);
+- guidance for the coming year (e.g. "we expect revenue to grow 30% next year");
 - a one-off in the latest year that should not repeat (an acquisition, a large \
 capitalisation, an exceptional cost), so a more representative value is better;
 - a known contract, price change, hiring plan, customer count or funding event.
