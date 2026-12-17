@@ -31,15 +31,19 @@ export function IssuesList({ issues }: { issues: Issue[] }) {
   if (issues.length === 0) return null;
   const order = { error: 0, warning: 1, info: 2 };
   const sorted = [...issues].sort((a, b) => order[a.severity] - order[b.severity]);
+  const withPeriod = sorted.some((issue) => issue.period);
+  const columns = withPeriod ? "grid-cols-[4.5rem_4.5rem_1fr]" : "grid-cols-[4.5rem_1fr]";
   return (
-    <ul aria-label="Issues for review" className="flex flex-col gap-1 text-sm">
+    <ul aria-label="Issues for review" className="flex flex-col gap-1.5 text-sm">
       {sorted.map((issue, i) => (
-        <li key={i} className="flex gap-2">
-          <Badge tone={TONE[issue.severity]}>{issue.severity}</Badge>
+        <li key={i} className={`grid items-baseline gap-x-3 ${columns}`}>
           <span>
-            {issue.period && <span className="font-medium">{issue.period}: </span>}
-            {issue.message}
+            <Badge tone={TONE[issue.severity]}>{issue.severity}</Badge>
           </span>
+          {withPeriod && (
+            <span className="font-medium whitespace-nowrap">{issue.period ?? ""}</span>
+          )}
+          <span className="min-w-0">{issue.message}</span>
         </li>
       ))}
     </ul>

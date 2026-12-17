@@ -52,7 +52,7 @@ export function HistoricalsView({
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="grid gap-4 md:grid-cols-2">
+      <div className="flex flex-col gap-3">
         <ChecksList checks={payload.checks} />
         <IssuesList issues={payload.issues} />
       </div>
