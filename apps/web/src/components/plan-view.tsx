@@ -113,6 +113,21 @@ export function PlanView() {
           {PIPELINE_STAGES.find((s) => s.id === shown)?.label}
         </h1>
       </header>
+      {run.archived_at && (
+        <div className="flex flex-wrap items-center gap-3 rounded-lg bg-amber-50 px-4 py-2 text-sm text-amber-900">
+          <span>This plan is archived: it is kept, but hidden from the company&apos;s plans.</span>
+          <Button
+            variant="secondary"
+            onClick={() =>
+              act(() => postJson(`/plan-runs/${planId}/archived`, { archived: false }, "PUT")).catch(
+                () => undefined,
+              )
+            }
+          >
+            Restore
+          </Button>
+        </div>
+      )}
       <PipelineSteps statuses={{ ingestion: "processed", ...statuses }} current={run.current_stage} />
       <ErrorText error={actionError} />
       <ApproveBar run={run} onApprove={(accept) =>

@@ -93,7 +93,11 @@ async def fact_records(session: AsyncSession, company_id: UUID) -> list[FactReco
         await session.execute(
             select(ExtractedFact, Document)
             .join(Document)
-            .where(Document.company_id == company_id, Document.status == DocumentStatus.PROCESSED)
+            .where(
+                Document.company_id == company_id,
+                Document.status == DocumentStatus.PROCESSED,
+                Document.archived_at.is_(None),
+            )
             .order_by(Document.created_at, ExtractedFact.page_number)
         )
     ).all()
@@ -238,7 +242,11 @@ async def start_run(session: AsyncSession, company: Company, user: User) -> Stag
     processed = await session.scalar(
         select(func.count())
         .select_from(Document)
-        .where(Document.company_id == company.id, Document.status == DocumentStatus.PROCESSED)
+        .where(
+            Document.company_id == company.id,
+            Document.status == DocumentStatus.PROCESSED,
+            Document.archived_at.is_(None),
+        )
     )
     if not processed:
         msg = "Upload and process at least one document first"

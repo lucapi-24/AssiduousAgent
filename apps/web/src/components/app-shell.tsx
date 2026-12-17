@@ -20,8 +20,13 @@ interface ShellData {
 }
 
 /** The newest plan first: the one the company is working on. */
+/** The most recent plan that is not archived: the one the company's pages show. */
 export function latestPlan(runs: PlanRun[]): PlanRun | null {
-  return [...runs].sort((a, b) => b.created_at.localeCompare(a.created_at))[0] ?? null;
+  return (
+    [...runs]
+      .filter((r) => !r.archived_at)
+      .sort((a, b) => b.created_at.localeCompare(a.created_at))[0] ?? null
+  );
 }
 
 /**

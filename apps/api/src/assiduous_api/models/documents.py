@@ -57,6 +57,8 @@ class Document(UUIDPrimaryKey, Timestamps, Base):
     llm_usage: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
     error: Mapped[str | None] = mapped_column(Text)
     processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Set aside by a person: kept with its facts, but plans no longer read it.
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class DocumentPage(UUIDPrimaryKey, Base):

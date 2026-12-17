@@ -45,6 +45,7 @@ async def consolidate(session: AsyncSession, company_id: UUID) -> list[ResolvedF
             .where(
                 Document.company_id == company_id,
                 Document.status == DocumentStatus.PROCESSED,
+                Document.archived_at.is_(None),
                 ExtractedFact.value.is_not(None),
             )
         )

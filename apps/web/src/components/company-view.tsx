@@ -20,7 +20,7 @@ import { EventsFeed, StageEvents } from "./events-feed";
 import { ForecastSummary } from "./forecast-view";
 import { DownloadIcon } from "./icons";
 import { PipelineSteps } from "./pipeline-steps";
-import { Button, Card, ErrorText, Muted, StatusBadge } from "./ui";
+import { Badge, Button, Card, ErrorText, Muted, StatusBadge } from "./ui";
 import { usePoll } from "./use-poll";
 
 const BUSY = new Set(["uploaded", "processing"]);
@@ -44,6 +44,7 @@ export function CompanyView() {
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [openDocument, setOpenDocument] = useState<string | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
 
   const { data, error, refresh } = usePoll<CompanyData>(
     async () => {
@@ -101,10 +102,30 @@ export function CompanyView() {
     }
   };
 
+  const setArchived = async (path: string, archived: boolean) => {
+    setBusy(true);
+    setActionError(null);
+    try {
+      await postJson(`${path}/archived`, { archived }, "PUT");
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : "Could not change it");
+    } finally {
+      setBusy(false);
+      await refresh();
+    }
+  };
+
   if (error) return <ErrorText error={error} />;
   if (!data) return <Muted>Loading…</Muted>;
   const { company, documents, runs, plan } = data;
-  const processed = documents.filter((d) => d.status === "processed").length;
+  const processed = documents.filter((d) => d.status === "processed" && !d.archived_at).length;
+  const changedSincePlan =
+    !!plan &&
+    documents.some((d) =>
+      [d.processed_at, d.archived_at].some((t) => !!t && t > plan.created_at),
+    );
+  const activeRuns = runs.filter((r) => !r.archived_at);
+  const archivedRuns = runs.filter((r) => r.archived_at);
   const statuses = Object.fromEntries(plan?.stages.map((s) => [s.stage, s.status]) ?? []);
   const forecast = plan?.stages.find((s) => s.stage === "forecast")?.output?.payload as
     | ForecastPayload
@@ -168,6 +189,7 @@ export function CompanyView() {
             uploadButton={uploadButton("primary", "Upload documents")}
             onStart={startPlan}
             busy={busy}
+            documentsChanged={changedSincePlan}
           />
           {forecast && <ForecastSummary payload={forecast} />}
 
@@ -178,7 +200,7 @@ export function CompanyView() {
               )}
               <ul className="divide-y divide-zinc-100">
                 {documents.map((d) => (
-                  <li key={d.id} className="py-2.5">
+                  <li key={d.id} className={`py-2.5 ${d.archived_at ? "opacity-60" : ""}`}>
                     <div className="flex items-center justify-between gap-4">
                       <button
                         className="truncate text-left text-sm font-semibold hover:text-brand hover:underline"
@@ -189,7 +211,20 @@ export function CompanyView() {
                       <span className="flex shrink-0 items-center gap-2 text-xs text-zinc-600">
                         {d.document_type?.replace(/_/g, " ")}
                         {d.page_count !== null && ` · ${d.page_count} pages`}
-                        <StatusBadge status={d.status} />
+                        {d.archived_at ? (
+                          <Badge>set aside</Badge>
+                        ) : (
+                          <StatusBadge status={d.status} />
+                        )}
+                        {!BUSY.has(d.status) && (
+                          <LinkButton
+                            onClick={() => void setArchived(`/documents/${d.id}`, !d.archived_at)}
+                            disabled={busy}
+                            label={`${d.archived_at ? "Use again" : "Set aside"} ${d.filename}`}
+                          >
+                            {d.archived_at ? "Use again" : "Set aside"}
+                          </LinkButton>
+                        )}
                       </span>
                     </div>
                     {d.error && <ErrorText error={d.error} />}
@@ -224,26 +259,104 @@ export function CompanyView() {
           </Card>
           {runs.length > 0 && (
             <Card title="Plans">
-              <ul className="divide-y divide-zinc-100">
-                {[...runs]
-                  .sort((a, b) => b.created_at.localeCompare(a.created_at))
-                  .map((r) => (
-                    <li key={r.id} className="flex items-center justify-between gap-2 py-2 text-sm">
-                      <Link href={`/plans/${r.id}`} className="font-semibold hover:underline">
-                        {new Date(r.created_at).toLocaleString([], {
-                          dateStyle: "medium",
-                          timeStyle: "short",
-                        })}
-                      </Link>
-                      <StatusBadge status={r.status} />
-                    </li>
-                  ))}
-              </ul>
+              <PlanList
+                runs={activeRuns}
+                currentId={plan?.id}
+                action="Archive"
+                onAction={(r) => void setArchived(`/plan-runs/${r.id}`, true)}
+                busy={busy}
+              />
+              {activeRuns.length === 0 && <Muted>Every plan is archived.</Muted>}
+              {archivedRuns.length > 0 && (
+                <div className="mt-2 border-t border-zinc-100 pt-2">
+                  <LinkButton onClick={() => setShowArchived(!showArchived)}>
+                    {showArchived ? "Hide" : "Show"} archived ({archivedRuns.length})
+                  </LinkButton>
+                  {showArchived && (
+                    <PlanList
+                      runs={archivedRuns}
+                      action="Restore"
+                      onAction={(r) => void setArchived(`/plan-runs/${r.id}`, false)}
+                      busy={busy}
+                    />
+                  )}
+                </div>
+              )}
             </Card>
           )}
         </aside>
       </div>
     </>
+  );
+}
+
+function LinkButton({
+  onClick,
+  disabled,
+  label,
+  children,
+}: {
+  onClick: () => void;
+  disabled?: boolean;
+  label?: string;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      disabled={disabled}
+      aria-label={label}
+      className="text-xs font-semibold text-brand hover:underline disabled:opacity-50"
+    >
+      {children}
+    </button>
+  );
+}
+
+function PlanList({
+  runs,
+  currentId,
+  action,
+  onAction,
+  busy,
+}: {
+  runs: PlanRun[];
+  currentId?: string;
+  action: "Archive" | "Restore";
+  onAction: (run: PlanRun) => void;
+  busy: boolean;
+}) {
+  return (
+    <ul className="divide-y divide-zinc-100">
+      {[...runs]
+        .sort((a, b) => b.created_at.localeCompare(a.created_at))
+        .map((r) => {
+          const when = new Date(r.created_at).toLocaleString([], {
+            dateStyle: "medium",
+            timeStyle: "short",
+          });
+          return (
+            <li key={r.id} className="flex items-center justify-between gap-2 py-2 text-sm">
+              <span className="flex flex-col">
+                <Link href={`/plans/${r.id}`} className="font-semibold hover:underline">
+                  {when}
+                </Link>
+                {r.id === currentId && <span className="text-xs text-zinc-500">shown here</span>}
+              </span>
+              <span className="flex items-center gap-2">
+                <StatusBadge status={r.status} />
+                <LinkButton
+                  onClick={() => onAction(r)}
+                  disabled={busy}
+                  label={`${action} plan of ${when}`}
+                >
+                  {action}
+                </LinkButton>
+              </span>
+            </li>
+          );
+        })}
+    </ul>
   );
 }
 
@@ -255,6 +368,7 @@ function NextStep({
   uploadButton,
   onStart,
   busy,
+  documentsChanged,
 }: {
   plan: PlanRunDetail | null;
   documents: number;
@@ -262,6 +376,7 @@ function NextStep({
   uploadButton: ReactNode;
   onStart: () => void;
   busy: boolean;
+  documentsChanged: boolean;
 }) {
   let title: string;
   let detail: string;
@@ -325,6 +440,12 @@ function NextStep({
         </p>
         <p className="mt-0.5 text-base font-bold">{title}</p>
         <p className="text-sm text-zinc-700">{detail}</p>
+        {documentsChanged && (
+          <p className="mt-1 text-sm font-medium text-amber-800">
+            The documents changed after this plan started. Stages read them when they run, so
+            start a new plan (and archive this one) to build it from the current documents.
+          </p>
+        )}
       </div>
       {action}
     </section>

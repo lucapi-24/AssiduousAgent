@@ -52,6 +52,7 @@ class DocumentOut(_FromOrm):
     error: str | None
     created_at: datetime
     processed_at: datetime | None
+    archived_at: datetime | None = None
 
 
 class DocumentDetail(DocumentOut):
@@ -104,6 +105,7 @@ class PlanRunOut(_FromOrm):
     status: RunStatus
     current_stage: StageName
     created_at: datetime
+    archived_at: datetime | None = None
 
 
 class StageRunOut(_FromOrm):

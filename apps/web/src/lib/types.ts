@@ -33,6 +33,7 @@ export interface DocumentOut {
   error: string | null;
   created_at: string;
   processed_at: string | null;
+  archived_at?: string | null; // set aside: plans no longer read it
 }
 
 export interface AgentEvent {
@@ -133,6 +134,7 @@ export interface PlanRun {
   status: RunStatus;
   current_stage: StageId;
   created_at: string;
+  archived_at?: string | null; // hidden from the company's plans, can be restored
 }
 
 export interface PlanRunDetail extends PlanRun {

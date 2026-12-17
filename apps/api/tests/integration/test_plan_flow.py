@@ -437,3 +437,43 @@ async def test_plan_runs_are_isolated_between_organisations(
         f"/plan-runs/{run_id}/approve", json={}, headers=auth(bob, settings)
     )
     assert approve.status_code == 404
+
+
+async def test_plans_and_documents_can_be_set_aside_and_restored(
+    client: httpx.AsyncClient,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    settings: Settings,
+    queue: FakeQueue,
+) -> None:
+    user = await make_user(sessionmaker)
+    headers = auth(user, settings)
+    company_id = await _company_with_facts(client, sessionmaker, headers, user)
+    run_id = (await client.post(f"/companies/{company_id}/plan-runs", headers=headers)).json()["id"]
+
+    archived = await client.put(
+        f"/plan-runs/{run_id}/archived", json={"archived": True}, headers=headers
+    )
+    assert archived.status_code == 200
+    assert archived.json()["archived_at"] is not None
+    runs = (await client.get(f"/companies/{company_id}/plan-runs", headers=headers)).json()
+    assert runs[0]["archived_at"] is not None  # still listed, marked, so it can be restored
+    restored = await client.put(
+        f"/plan-runs/{run_id}/archived", json={"archived": False}, headers=headers
+    )
+    assert restored.json()["archived_at"] is None
+
+    # A document set aside is no longer read by plans.
+    document = (await client.get(f"/companies/{company_id}/documents", headers=headers)).json()[0]
+    aside = await client.put(
+        f"/documents/{document['id']}/archived", json={"archived": True}, headers=headers
+    )
+    assert aside.json()["archived_at"] is not None
+    assert (
+        await client.post(f"/companies/{company_id}/plan-runs", headers=headers)
+    ).status_code == 409
+    await client.put(
+        f"/documents/{document['id']}/archived", json={"archived": False}, headers=headers
+    )
+    assert (
+        await client.post(f"/companies/{company_id}/plan-runs", headers=headers)
+    ).status_code == 202

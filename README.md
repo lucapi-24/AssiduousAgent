@@ -144,6 +144,8 @@ uv run python -m agents.assumptions senus.json --out plan.json # + model review 
 | Endpoint | What it does |
 | --- | --- |
 | `POST /companies/{id}/plan-runs` | Start a plan from the processed documents (queues the historicals) |
+| `PUT /plan-runs/{id}/archived` | Archive a plan (`{"archived": true}`) or restore it; nothing in it is deleted, and archived plans are hidden from the company's pages |
+| `PUT /documents/{id}/archived` | Set a document aside or use it again; plans read only documents that are not set aside |
 | `GET /plan-runs/{id}` | Latest attempt of each stage: status, output, checks, warnings, citations |
 | `GET /plan-runs/{id}/stages/{stage}/events?after=` | Follow the agents live |
 | `POST /plan-runs/{id}/approve` | Approve the stage under review and queue the next; failed checks need `accept_failed_checks` |

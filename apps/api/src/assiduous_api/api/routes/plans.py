@@ -2,10 +2,12 @@
 
 import re
 from collections import defaultdict
+from datetime import UTC, datetime
 from typing import Annotated, cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from pydantic import BaseModel
 from sqlalchemy import select
 
 from agents import PIPELINE, StageName
@@ -99,6 +101,23 @@ async def list_plan_runs(company: CompanyDep, session: SessionDep) -> list[PlanR
         select(PlanRun).where(PlanRun.company_id == company.id).order_by(PlanRun.created_at.desc())
     )
     return [PlanRunOut.model_validate(r) for r in rows]
+
+
+class ArchiveRequest(BaseModel):
+    archived: bool
+
+
+@router.put("/plan-runs/{plan_run_id}/archived")
+async def archive_plan_run(
+    run: PlanRunDep, body: ArchiveRequest, _user: EditorUser, session: SessionDep
+) -> PlanRunOut:
+    """Hide a plan from the company's plans (or restore it). Nothing in it is deleted."""
+    if body.archived and run.archived_at is None:
+        run.archived_at = datetime.now(UTC)
+    elif not body.archived:
+        run.archived_at = None
+    await session.commit()
+    return PlanRunOut.model_validate(run)
 
 
 @router.get("/plan-runs/{plan_run_id}")

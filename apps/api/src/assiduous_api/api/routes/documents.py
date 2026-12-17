@@ -1,6 +1,7 @@
 """Upload documents and review what the ingestion agents found."""
 
 import asyncio
+from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
@@ -126,6 +127,24 @@ async def document_events(
         .limit(500)
     )
     return [EventOut.model_validate(e) for e in rows]
+
+
+class ArchiveRequest(BaseModel):
+    archived: bool
+
+
+@router.put("/documents/{document_id}/archived")
+async def archive_document(
+    document: DocumentDep, body: ArchiveRequest, _user: EditorUser, session: SessionDep
+) -> DocumentOut:
+    """Set a document aside (or bring it back). Plans read only documents that are not set
+    aside; stages that already ran keep their results until they run again."""
+    if body.archived and document.archived_at is None:
+        document.archived_at = datetime.now(UTC)
+    elif not body.archived:
+        document.archived_at = None
+    await session.commit()
+    return DocumentOut.model_validate(document)
 
 
 class ReprocessRequest(BaseModel):

@@ -41,6 +41,8 @@ class PlanRun(UUIDPrimaryKey, Timestamps, Base):
     current_stage: Mapped[StageName] = mapped_column(
         pg_enum(StageName, "stage_name"), default=StageName.INGESTION
     )
+    # Hidden from the company's plans; kept whole (approvals, overrides) and can be restored.
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class StageRun(UUIDPrimaryKey, Timestamps, Base):
