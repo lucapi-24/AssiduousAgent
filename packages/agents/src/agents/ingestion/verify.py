@@ -8,7 +8,9 @@ from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from uuid import UUID
 
+from agents.ingestion.layout import CellCheck, TableLayout, locate
 from agents.ingestion.schemas import CanonicalKey, DocumentType, ExtractedFact, FactKind
+from agents.ingestion.tables import Cell
 from docproc import PageContent, find_amount
 from docproc.numbers import SCALE_FACTOR
 from fin_engine import CheckResult
@@ -17,11 +19,20 @@ from fin_engine import CheckResult
 class Verification(StrEnum):
     VERIFIED = "verified"  # found in the page's text layer
     VERIFIED_OCR = "verified_ocr"  # found in OCR text of a scanned page
+    # Row and column confirmed from word positions on the page, and the digits found there.
+    VERIFIED_TABLE = "verified_table"
+    # The number is printed in another column of that row: the model gave it the wrong period.
+    WRONG_COLUMN = "wrong_column"
     NEEDS_REVIEW_SCAN = "needs_review_scan"  # scanned page, OCR could not confirm the digits
     NUMBER_NOT_ON_PAGE = "number_not_on_page"
     QUOTE_NOT_ON_PAGE = "quote_not_on_page"
     INVALID_VALUE = "invalid_value"
     UNKNOWN_PAGE = "unknown_page"
+
+
+VERIFIED_STATUSES = frozenset(
+    {Verification.VERIFIED, Verification.VERIFIED_OCR, Verification.VERIFIED_TABLE}
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,7 +43,7 @@ class VerifiedFact:
 
     @property
     def is_verified(self) -> bool:
-        return self.status in {Verification.VERIFIED, Verification.VERIFIED_OCR}
+        return self.status in VERIFIED_STATUSES
 
 
 _SPACES = re.compile(r"\s+")
@@ -78,11 +89,40 @@ def verify_fact(fact: ExtractedFact, pages: dict[int, PageContent]) -> VerifiedF
     return VerifiedFact(fact, missing, amount)
 
 
+def _with_position(checked: VerifiedFact, cell: Cell, layout: TableLayout | None) -> VerifiedFact:
+    """Refine a table fact's status with the positional check (see ``layout``)."""
+    if layout is None or checked.fact.value is None or checked.amount is None:
+        return checked
+    position = layout.check(cell.row, cell.column, checked.fact.value)
+    if position is CellCheck.OTHER_COLUMN:
+        return VerifiedFact(checked.fact, Verification.WRONG_COLUMN, checked.amount)
+    digits_confirmed = position is CellCheck.MATCH or checked.is_verified
+    if position in {CellCheck.MATCH, CellCheck.SIMILAR} and digits_confirmed:
+        return VerifiedFact(checked.fact, Verification.VERIFIED_TABLE, checked.amount)
+    return checked
+
+
 def verify_facts(
-    facts: Iterable[ExtractedFact], pages: Sequence[PageContent]
+    facts: Iterable[ExtractedFact],
+    pages: Sequence[PageContent],
+    cells: Sequence[Cell | None] | None = None,
 ) -> list[VerifiedFact]:
+    """Check every fact against its page; ``cells`` (parallel to ``facts``) adds the
+    positional check for facts that came from a table."""
     by_number = {p.page_number: p for p in pages}
-    return [verify_fact(f, by_number) for f in facts]
+    facts = list(facts)
+    cells = list(cells) if cells is not None else [None] * len(facts)
+    layouts: dict[int, TableLayout | None] = {}
+    checked = []
+    for fact, cell in zip(facts, cells, strict=True):
+        result = verify_fact(fact, by_number)
+        if cell is not None and fact.page_number in by_number:
+            key = id(cell.table)
+            if key not in layouts:
+                layouts[key] = locate(cell.table, by_number[fact.page_number])
+            result = _with_position(result, cell, layouts[key])
+        checked.append(result)
+    return checked
 
 
 # --- Statement arithmetic -------------------------------------------------------------------

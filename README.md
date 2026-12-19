@@ -90,6 +90,8 @@ Try it on a PDF without the web app:
 ```bash
 export GEMINI_API_KEY=...        # PowerShell: $env:GEMINI_API_KEY="..."
 uv run python -m agents.ingestion samples/senus/Senus-PLC-Annual-Report-and-CFS-FY2026.pdf --out senus.json
+# Score it against the hand-verified gold set
+uv run python -m agents.ingestion.evaluate packages/agents/tests/fixtures/gold/senus_annual_report_fy2026.json senus.json
 ```
 
 The CLI logs every step and model call with its duration and tokens. OCR and model answers are

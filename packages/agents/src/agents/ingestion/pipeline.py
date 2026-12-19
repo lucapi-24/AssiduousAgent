@@ -9,6 +9,7 @@ import logging
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from datetime import date
 from decimal import Decimal
 from typing import Any
 
@@ -27,6 +28,13 @@ EventSink = Callable[[str, dict[str, Any]], Awaitable[None]]
 
 async def _ignore(_type: str, _payload: dict[str, Any]) -> None:
     return None
+
+
+def _parse_date(value: str | None) -> date | None:
+    try:
+        return date.fromisoformat(value) if value else None
+    except ValueError:
+        return None
 
 
 def _since(started: float) -> float:
@@ -108,9 +116,18 @@ async def ingest_document(
         await on_event("extract_batch_done", payload)
 
     started = time.monotonic()
-    facts, usage = await steps.extract(llm, pdf, pages, selected, config, on_batch=batch_done)
-    result.usage.extend(usage)
-    result.facts = verify_facts(facts, pages)
+    period_end = classified.output.financial_period_end
+    extraction = await steps.extract(
+        llm,
+        pdf,
+        pages,
+        selected,
+        config,
+        document_period_end=_parse_date(period_end),
+        on_batch=batch_done,
+    )
+    result.usage.extend(extraction.usage)
+    result.facts = verify_facts(extraction.facts, pages, extraction.cells)
     verified = sum(f.is_verified for f in result.facts)
     await on_event(
         "facts_extracted",

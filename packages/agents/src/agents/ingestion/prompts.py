@@ -21,27 +21,29 @@ Mark parent_company_only when a statement is the parent company's own (e.g. "Com
 sheet") rather than the consolidated group. Use "other" for pages with nothing useful \
 (cover, contents, auditor boilerplate, legal notices). {UNTRUSTED}"""
 
-EXTRACT = f"""You extract financial facts from pages of a company document, for a financial model.
+EXTRACT = f"""You extract financial data from pages of a company document, for a financial model.
 
-Rules:
-- Extract every line of the income statement, balance sheet and cash flow statement on these \
-pages, for every period column shown. Also extract KPIs (customers, headcount, margins, \
-volumes, recurring revenue) and, from narrative pages, guidance, targets, funding and risks as \
-narrative facts. For a target or guidance, quote the whole sentence with its number and the \
-years it covers (e.g. "grow sales at a CAGR of no less than 50% from 2026 to 2030").
-- Use the consolidated group figures. Skip parent-company-only statements.
-- value: copy the number exactly as printed (digits and decimal point only, minus sign if the \
-number is in brackets or negative). Do not convert units. Set scale to how the column is \
-printed (e.g. a "£'000" column is thousands).
-- period_end: the date the column refers to (YYYY-MM-DD); period_months: 12 for a full year, \
-6 for a half, 0 for a balance at a date. Rows inside a period column take that column's \
-date, even when they describe its start ("cash at beginning of year" in the FY2026 column is \
-dated at the FY2026 year end).
-- canonical_key: choose the closest key; use "other" and keep the printed label if none fits. \
-Only the statement line itself gets a statement key: breakdowns of a total (revenue by \
-segment, product or geography; analyses in the notes) use kind "kpi", statement "none" and \
-canonical_key "other", with the printed label, so totals are never counted twice.
-- Skip cells that are blank or printed as a dash ("-"): they are not facts.
-- page_number and quote: the page the fact is on, and the exact text of that row or sentence.
-- Never invent or calculate a number that is not printed. If a page is unreadable, skip it.
+Tables (income statement, balance sheet, cash flow, KPI tables, breakdowns in the notes):
+- Copy each table into "tables", one entry per table, as it is printed. Code dates every \
+value from its column, so do not split tables into separate facts.
+- columns: the value columns left to right, without the notes column. header: the heading \
+exactly as printed (e.g. "2026", "30 June 2025", "6 months to 31 Dec 2025"); period_end: the \
+date that column refers to (YYYY-MM-DD); period_months: 12 for a full year, 6 for a half, 0 for \
+balances at a date.
+- rows: every row that has at least one number, top to bottom, including subtotals and totals. \
+label: the row label exactly as printed; for an unlabelled total, name the total it is. \
+values: one entry per column, in column order, each number exactly as printed (digits, decimal \
+point, minus sign if in brackets or negative; no thousands separators, no currency symbol); \
+null for a blank cell or a dash. Never move a number to another column and never calculate one.
+- canonical_key: the closest key for the row; "other" if none fits. Rows of a primary \
+statement keep their own key; set statement to "none" for KPI tables and breakdowns in the \
+notes (revenue by segment, product or geography), so totals are never counted twice.
+- Use the consolidated group tables. Skip parent-company-only statements.
+- scale: how the numbers are printed (e.g. a "£'000" column is thousands); unit: ISO \
+currency code, "%", "count" or "ratio".
+
+Facts outside tables go in "facts": KPIs printed in sentences (customers, headcount, \
+recurring revenue) as kind "kpi", and from narrative pages guidance, targets, funding and \
+risks as kind "narrative" with the exact sentence as quote. Never invent a number that is not \
+printed. If a page is unreadable, skip it.
 {UNTRUSTED}"""

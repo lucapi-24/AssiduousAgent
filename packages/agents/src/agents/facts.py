@@ -30,10 +30,17 @@ from fin_engine import Figure, Line
 
 # Facts whose number was confirmed on the page, or is on a scan the statement checks will test.
 USABLE_NUMBERS = frozenset(
-    {Verification.VERIFIED, Verification.VERIFIED_OCR, Verification.NEEDS_REVIEW_SCAN}
+    {
+        Verification.VERIFIED,
+        Verification.VERIFIED_OCR,
+        Verification.VERIFIED_TABLE,
+        Verification.NEEDS_REVIEW_SCAN,
+    }
 )
 # Narrative facts may be cited only if their quote was found on the page.
-CITABLE_QUOTES = frozenset({Verification.VERIFIED, Verification.VERIFIED_OCR})
+CITABLE_QUOTES = frozenset(
+    {Verification.VERIFIED, Verification.VERIFIED_OCR, Verification.VERIFIED_TABLE}
+)
 ANNUAL_MONTHS = 12
 
 

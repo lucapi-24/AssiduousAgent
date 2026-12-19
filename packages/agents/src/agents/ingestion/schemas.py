@@ -176,5 +176,47 @@ class ExtractedFact(BaseModel):
     text: str | None = Field(description="For narrative facts: the statement in one sentence")
 
 
+class TableColumn(BaseModel):
+    header: str = Field(
+        description="Column heading exactly as printed, e.g. '2026' or '30 June 2025'"
+    )
+    period_end: str | None = Field(description="Date the column refers to, ISO YYYY-MM-DD")
+    period_months: int | None = Field(
+        description="12 for a full year, 6 for a half, 0 for balances at a date"
+    )
+
+
+class TableRow(BaseModel):
+    label: str = Field(
+        description="Row label exactly as printed; for an unlabelled total, "
+        "the total it is (e.g. 'Current assets')"
+    )
+    canonical_key: CanonicalKey
+    values: list[str | None] = Field(
+        description="One entry per column, in column order: the number exactly as printed "
+        "(digits, decimal point, minus sign if in brackets); null for a blank or '-' cell"
+    )
+
+
+class StatementTable(BaseModel):
+    """A financial table copied row by row; dates come from its columns, not from each value."""
+
+    page_number: int
+    statement: Statement = Field(
+        description="income_statement, balance_sheet or cash_flow for the primary statements; "
+        "none for KPI tables and breakdowns in the notes"
+    )
+    title: str
+    unit: str = Field(description="ISO currency code, '%', 'count' or 'ratio'")
+    scale: Scale = Field(description="Scale the numbers are printed in")
+    columns: list[TableColumn] = Field(description="Value columns only, left to right (no notes)")
+    rows: list[TableRow]
+
+
 class ExtractionResult(BaseModel):
-    facts: list[ExtractedFact]
+    tables: list[StatementTable] = Field(
+        default_factory=list, description="Every financial table on the pages, row by row"
+    )
+    facts: list[ExtractedFact] = Field(
+        description="Narrative facts, and KPIs printed in sentences rather than in tables"
+    )

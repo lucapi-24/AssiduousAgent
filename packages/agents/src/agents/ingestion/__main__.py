@@ -25,7 +25,7 @@ from agents.cache import CachedLLM
 from agents.ingestion import IngestionConfig, ingest_document
 from agents.llm import StructuredLLM
 from agents.providers import Provider, build_llm
-from docproc import PageContent
+from docproc import PageContent, Word
 
 CACHE_DIR = Path(".cache/ingestion")
 
@@ -36,7 +36,11 @@ def _load_pages(path: Path) -> list[PageContent] | None:
     raw = json.loads(path.read_text(encoding="utf-8"))
     return [
         PageContent(
-            **{**p, "tables": p["tables"], "ocr_alternatives": tuple(p["ocr_alternatives"])}
+            **{
+                **p,
+                "ocr_alternatives": tuple(p["ocr_alternatives"]),
+                "words": tuple(Word(**w) for w in p.get("words", [])),
+            }
         )
         for p in raw
     ]
@@ -58,7 +62,8 @@ async def _run(pdf: bytes, args: argparse.Namespace) -> dict[str, Any]:
     # Each SDK reads its key from the environment.
     llm: StructuredLLM = build_llm(provider, None, fallback_model=args.fallback_model)
     pages = None
-    pages_path = CACHE_DIR / "pages" / f"{hashlib.sha256(pdf).hexdigest()}.json"
+    # v2: pages carry word positions; older cache entries are ignored and redone.
+    pages_path = CACHE_DIR / "pages" / f"v2-{hashlib.sha256(pdf).hexdigest()}.json"
     if not args.no_cache:
         llm = CachedLLM(llm, CACHE_DIR / "llm")
         pages = _load_pages(pages_path)

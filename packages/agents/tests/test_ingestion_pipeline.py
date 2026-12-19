@@ -15,6 +15,9 @@ from agents.ingestion.schemas import (
     PageLabel,
     PageTriage,
     Statement,
+    StatementTable,
+    TableColumn,
+    TableRow,
 )
 from agents.llm import ImagePart
 from agents.testing import FakeLLM
@@ -163,3 +166,48 @@ async def test_given_pages_skip_pdf_parsing(senus_agm: bytes) -> None:
 
     assert result.pages == cached
     assert "Cached text of page one" in llm.calls[0].content[0].text  # type: ignore[union-attr]
+
+
+@requires_tesseract
+async def test_tables_are_dated_by_column_and_checked_by_position(scanned_pnl: bytes) -> None:
+    triage = PageTriage(
+        pages=[
+            PageLabel(
+                page_number=1,
+                categories=[PageCategory.INCOME_STATEMENT],
+                parent_company_only=False,
+            )
+        ]
+    )
+    rows = [
+        ("Turnover", CanonicalKey.REVENUE, ["998002", "836991"]),
+        ("Cost of sales", CanonicalKey.COST_OF_SALES, ["-178355", "-188541"]),
+        ("Gross profit", CanonicalKey.GROSS_PROFIT, ["819647", "648450"]),
+        # The model swapped this row's columns: the page shows it.
+        ("Tax on loss", CanonicalKey.TAX, ["45512", "61882"]),
+    ]
+    table = StatementTable(
+        page_number=1,
+        statement=Statement.INCOME_STATEMENT,
+        title="Consolidated profit and loss account",
+        unit="EUR",
+        scale=Scale.UNITS,
+        columns=[
+            TableColumn(header="2026", period_end="2026-06-30", period_months=12),
+            TableColumn(header="2025", period_end="2024-06-30", period_months=12),  # off by one
+        ],
+        rows=[TableRow(label=label, canonical_key=key, values=v) for label, key, v in rows],
+    )
+    llm = FakeLLM().queue(classification(), triage, ExtractionResult(tables=[table], facts=[]))
+
+    result = await ingest_document(scanned_pnl, llm, IngestionConfig(page_image_dpi=50))
+
+    statuses = {(f.fact.label, f.fact.period_end): f.status for f in result.facts}
+    assert statuses[("Turnover", "2026-06-30")] is Verification.VERIFIED_TABLE
+    assert statuses[("Turnover", "2025-06-30")] is Verification.VERIFIED_TABLE  # printed year
+    assert statuses[("Tax on loss", "2026-06-30")] is Verification.WRONG_COLUMN
+    assert statuses[("Tax on loss", "2025-06-30")] is Verification.WRONG_COLUMN
+    (gross_profit_check,) = [
+        c for c in result.checks if c.name == "gross_profit_ties" and "2026" in c.detail
+    ]
+    assert gross_profit_check.passed

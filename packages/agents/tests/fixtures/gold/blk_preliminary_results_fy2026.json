@@ -1,0 +1,478 @@
+{
+ "document": "BLK_Results_FY2026_PR_FINAL.pdf",
+ "note": "Copied from the PDF text layer (no LLM); subtotals tie.",
+ "statements": [
+  {
+   "statement": "income_statement",
+   "page": 6,
+   "rows": [
+    {
+     "label": "Turnover",
+     "keys": [
+      "revenue"
+     ],
+     "period_months": 12,
+     "values": {
+      "2026-06-30": "35934285",
+      "2025-06-30": "20725947"
+     }
+    },
+    {
+     "label": "Cost of sales",
+     "keys": [
+      "cost_of_sales"
+     ],
+     "period_months": 12,
+     "values": {
+      "2026-06-30": "-32907944",
+      "2025-06-30": "-19292984"
+     }
+    },
+    {
+     "label": "Gross profit",
+     "keys": [
+      "gross_profit"
+     ],
+     "period_months": 12,
+     "values": {
+      "2026-06-30": "3026341",
+      "2025-06-30": "1432963"
+     }
+    },
+    {
+     "label": "Administrative expenses",
+     "keys": [
+      "administrative_expenses"
+     ],
+     "period_months": 12,
+     "values": {
+      "2026-06-30": "-2814801",
+      "2025-06-30": "-690447"
+     }
+    },
+    {
+     "label": "Operating profit",
+     "keys": [
+      "operating_profit"
+     ],
+     "period_months": 12,
+     "values": {
+      "2026-06-30": "211540",
+      "2025-06-30": "742516"
+     }
+    },
+    {
+     "label": "Interest payable and similar expenses",
+     "keys": [
+      "finance_costs"
+     ],
+     "period_months": 12,
+     "values": {
+      "2026-06-30": "-1166000",
+      "2025-06-30": "-334000"
+     }
+    },
+    {
+     "label": "(Loss)/profit before taxation",
+     "keys": [
+      "profit_before_tax"
+     ],
+     "period_months": 12,
+     "values": {
+      "2026-06-30": "-954460",
+      "2025-06-30": "408516"
+     }
+    },
+    {
+     "label": "Tax on (loss)/profit",
+     "keys": [
+      "tax"
+     ],
+     "period_months": 12,
+     "values": {
+      "2025-06-30": "-222882"
+     }
+    },
+    {
+     "label": "(Loss)/profit for the financial year",
+     "keys": [
+      "net_income"
+     ],
+     "period_months": 12,
+     "values": {
+      "2026-06-30": "-954460",
+      "2025-06-30": "185634"
+     }
+    }
+   ]
+  },
+  {
+   "statement": "balance_sheet",
+   "page": 8,
+   "rows": [
+    {
+     "label": "Intangible assets",
+     "keys": [
+      "intangible_assets"
+     ],
+     "period_months": 0,
+     "values": {
+      "2026-06-30": "48279",
+      "2025-06-30": "60398"
+     }
+    },
+    {
+     "label": "Tangible assets",
+     "keys": [
+      "property_plant_equipment"
+     ],
+     "period_months": 0,
+     "values": {
+      "2026-06-30": "1039",
+      "2025-06-30": "466"
+     }
+    },
+    {
+     "label": "Fixed assets",
+     "keys": [
+      "other"
+     ],
+     "period_months": 0,
+     "values": {
+      "2026-06-30": "49318",
+      "2025-06-30": "60864"
+     }
+    },
+    {
+     "label": "Debtors",
+     "keys": [
+      "trade_receivables",
+      "other_receivables"
+     ],
+     "period_months": 0,
+     "values": {
+      "2026-06-30": "2321545",
+      "2025-06-30": "969699"
+     }
+    },
+    {
+     "label": "Cash at bank and in hand",
+     "keys": [
+      "cash"
+     ],
+     "period_months": 0,
+     "values": {
+      "2026-06-30": "960191",
+      "2025-06-30": "382759"
+     }
+    },
+    {
+     "label": "Current assets",
+     "keys": [
+      "other"
+     ],
+     "period_months": 0,
+     "values": {
+      "2026-06-30": "3281736",
+      "2025-06-30": "1352458"
+     }
+    },
+    {
+     "label": "Creditors: amounts falling due within one year",
+     "keys": [
+      "other_payables",
+      "trade_payables"
+     ],
+     "period_months": 0,
+     "values": {
+      "2026-06-30": "-1317196",
+      "2025-06-30": "-453315"
+     }
+    },
+    {
+     "label": "Net current assets",
+     "keys": [
+      "other"
+     ],
+     "period_months": 0,
+     "values": {
+      "2026-06-30": "1964540",
+      "2025-06-30": "899143"
+     }
+    },
+    {
+     "label": "Net assets",
+     "keys": [
+      "net_assets",
+      "total_equity"
+     ],
+     "period_months": 0,
+     "values": {
+      "2026-06-30": "2013858",
+      "2025-06-30": "960007"
+     }
+    },
+    {
+     "label": "Called up share capital",
+     "keys": [
+      "share_capital"
+     ],
+     "period_months": 0,
+     "values": {
+      "2026-06-30": "55460",
+      "2025-06-30": "129"
+     }
+    },
+    {
+     "label": "Share premium account",
+     "keys": [
+      "share_premium"
+     ],
+     "period_months": 0,
+     "values": {
+      "2026-06-30": "2363743",
+      "2025-06-30": "400000"
+     }
+    },
+    {
+     "label": "Equity reserve",
+     "keys": [
+      "other_reserves",
+      "other"
+     ],
+     "period_months": 0,
+     "values": {
+      "2026-06-30": "-10763"
+     }
+    }
+   ]
+  },
+  {
+   "statement": "balance_sheet",
+   "page": 9,
+   "rows": [
+    {
+     "label": "Profit and loss reserves",
+     "keys": [
+      "retained_earnings"
+     ],
+     "period_months": 0,
+     "values": {
+      "2026-06-30": "-394582",
+      "2025-06-30": "559878"
+     }
+    },
+    {
+     "label": "Total equity",
+     "keys": [
+      "total_equity",
+      "net_assets"
+     ],
+     "period_months": 0,
+     "values": {
+      "2026-06-30": "2013858",
+      "2025-06-30": "960007"
+     }
+    }
+   ]
+  },
+  {
+   "statement": "cash_flow",
+   "page": 14,
+   "rows": [
+    {
+     "label": "(Loss)/profit for the year after tax",
+     "keys": [
+      "net_income"
+     ],
+     "period_months": 12,
+     "values": {
+      "2026-06-30": "-954460",
+      "2025-06-30": "185634"
+     }
+    },
+    {
+     "label": "Taxation charged",
+     "keys": [
+      "tax",
+      "other"
+     ],
+     "period_months": 12,
+     "values": {
+      "2025-06-30": "222882"
+     }
+    },
+    {
+     "label": "Commitment fee paid in shares",
+     "keys": [
+      "other"
+     ],
+     "period_months": 12,
+     "values": {
+      "2026-06-30": "1166000",
+      "2025-06-30": "334000"
+     }
+    },
+    {
+     "label": "Remuneration paid in shares",
+     "keys": [
+      "other"
+     ],
+     "period_months": 12,
+     "values": {
+      "2026-06-30": "300000",
+      "2025-06-30": "200000"
+     }
+    },
+    {
+     "label": "FX translation movement of cash",
+     "keys": [
+      "other"
+     ],
+     "period_months": 12,
+     "values": {
+      "2026-06-30": "-10665"
+     }
+    },
+    {
+     "label": "Amortisation and impairment of intangible assets",
+     "keys": [
+      "depreciation_amortisation"
+     ],
+     "period_months": 12,
+     "values": {
+      "2026-06-30": "12119",
+      "2025-06-30": "12079"
+     }
+    },
+    {
+     "label": "Depreciation and impairment of tangible fixed assets",
+     "keys": [
+      "depreciation_amortisation"
+     ],
+     "period_months": 12,
+     "values": {
+      "2026-06-30": "726",
+      "2025-06-30": "467"
+     }
+    },
+    {
+     "label": "Increase in debtors",
+     "keys": [
+      "other",
+      "other_receivables",
+      "trade_receivables"
+     ],
+     "period_months": 12,
+     "values": {
+      "2026-06-30": "-1351846",
+      "2025-06-30": "-152605"
+     }
+    },
+    {
+     "label": "Increase/(decrease) in creditors",
+     "keys": [
+      "other",
+      "other_payables",
+      "trade_payables"
+     ],
+     "period_months": 12,
+     "values": {
+      "2026-06-30": "1197881",
+      "2025-06-30": "-822205"
+     }
+    },
+    {
+     "label": "Cash generated from/(absorbed by) operations",
+     "keys": [
+      "cash_from_operations"
+     ],
+     "period_months": 12,
+     "values": {
+      "2026-06-30": "359755",
+      "2025-06-30": "-19748"
+     }
+    },
+    {
+     "label": "Purchase of tangible fixed assets",
+     "keys": [
+      "capex"
+     ],
+     "period_months": 12,
+     "values": {
+      "2026-06-30": "-1299"
+     }
+    },
+    {
+     "label": "Net cash used in investing activities",
+     "keys": [
+      "cash_from_investing"
+     ],
+     "period_months": 12,
+     "values": {
+      "2026-06-30": "-1299"
+     }
+    }
+   ]
+  },
+  {
+   "statement": "cash_flow",
+   "page": 15,
+   "rows": [
+    {
+     "label": "Proceeds from issue of shares",
+     "keys": [
+      "proceeds_share_issue"
+     ],
+     "period_months": 12,
+     "values": {
+      "2026-06-30": "218976"
+     }
+    },
+    {
+     "label": "Net cash generated from financing activities",
+     "keys": [
+      "cash_from_financing"
+     ],
+     "period_months": 12,
+     "values": {
+      "2026-06-30": "218976"
+     }
+    },
+    {
+     "label": "Net increase in cash and cash equivalents",
+     "keys": [
+      "net_change_in_cash"
+     ],
+     "period_months": 12,
+     "values": {
+      "2026-06-30": "577432",
+      "2025-06-30": "-19748"
+     }
+    },
+    {
+     "label": "Cash and cash equivalents at beginning of year",
+     "keys": [
+      "opening_cash"
+     ],
+     "period_months": 12,
+     "values": {
+      "2026-06-30": "382759",
+      "2025-06-30": "402507"
+     }
+    },
+    {
+     "label": "Cash and cash equivalents at end of year",
+     "keys": [
+      "closing_cash"
+     ],
+     "period_months": 12,
+     "values": {
+      "2026-06-30": "960191",
+      "2025-06-30": "382759"
+     }
+    }
+   ]
+  }
+ ]
+}

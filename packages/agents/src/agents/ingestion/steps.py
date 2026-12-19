@@ -4,6 +4,8 @@ import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass, field
+from datetime import date
 from typing import Any
 
 from agents.ingestion import prompts
@@ -18,6 +20,7 @@ from agents.ingestion.schemas import (
     PageLabel,
     PageTriage,
 )
+from agents.ingestion.tables import Cell, table_facts
 from agents.llm import ContentPart, ImagePart, LLMResult, LLMUsage, StructuredLLM, TextPart
 from docproc import PageContent, render_page_png
 
@@ -27,6 +30,19 @@ BatchSink = Callable[[dict[str, Any]], Awaitable[None]]
 
 async def _no_batch_sink(_payload: dict[str, Any]) -> None:
     return None
+
+
+@dataclass
+class Extraction:
+    """Extracted facts and, parallel to them, the table cell each came from (or None)."""
+
+    facts: list[ExtractedFact] = field(default_factory=list)
+    cells: list[Cell | None] = field(default_factory=list)
+    usage: list[LLMUsage] = field(default_factory=list)
+
+    def add(self, fact: ExtractedFact, cell: Cell | None) -> None:
+        self.facts.append(fact)
+        self.cells.append(cell)
 
 
 def _page_block(page: PageContent, *, limit: int | None = None) -> str:
@@ -89,14 +105,16 @@ async def extract(
     page_numbers: Sequence[int],
     config: IngestionConfig,
     *,
+    document_period_end: date | None = None,
     on_batch: BatchSink = _no_batch_sink,
-) -> tuple[list[ExtractedFact], list[LLMUsage]]:
+) -> Extraction:
     by_number = {p.page_number: p for p in pages}
     batches = [
         list(page_numbers[i : i + config.pages_per_batch])
         for i in range(0, len(page_numbers), config.pages_per_batch)
     ]
     semaphore = asyncio.Semaphore(config.max_concurrency)
+    batch_pages = set(page_numbers)
     done = 0
 
     async def run(index: int, batch: list[int]) -> LLMResult[ExtractionResult]:
@@ -127,6 +145,8 @@ async def extract(
             {
                 "batch": f"{done}/{len(batches)}",
                 "pages": batch,
+                "tables": len(result.output.tables),
+                "rows": sum(len(t.rows) for t in result.output.tables),
                 "facts": len(result.output.facts),
                 "seconds": round(time.monotonic() - started, 1),
                 "output_tokens": result.usage.output_tokens,
@@ -136,9 +156,17 @@ async def extract(
         return result
 
     results = await asyncio.gather(*(run(i, b) for i, b in enumerate(batches)))
-    extracted = [fact for r in results for fact in r.output.facts]
-    # A figure without a value (blank or "-" cell) carries nothing to verify or model.
-    facts = [f for f in extracted if f.kind is FactKind.NARRATIVE or f.value is not None]
-    if dropped := len(extracted) - len(facts):
-        logger.info("Dropped %d facts with no value (blank or '-' cells)", dropped)
-    return facts, [r.usage for r in results]
+    extraction = Extraction(usage=[r.usage for r in results])
+    for r in results:
+        for table in r.output.tables:
+            if table.page_number not in batch_pages:
+                continue  # a page the model was not shown
+            for fact, cell in table_facts(table, document_period_end):
+                extraction.add(fact, cell)
+        loose = [f for f in r.output.facts if f.kind is FactKind.NARRATIVE or f.value is not None]
+        # A figure without a value (blank or "-" cell) carries nothing to verify or model.
+        if dropped := len(r.output.facts) - len(loose):
+            logger.info("Dropped %d facts with no value (blank or '-' cells)", dropped)
+        for fact in loose:
+            extraction.add(fact, None)
+    return extraction

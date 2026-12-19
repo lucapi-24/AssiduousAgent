@@ -74,7 +74,20 @@ with a JSON schema (`strict: true`) and validates its input again before running
   OCR'd (one pass for every page, two more for the pages figures are extracted from) and
   also shown to the model as images. A number no pass confirms is
   marked `needs_review_scan`, not rejected; the arithmetic checks below then decide.
+- Tables are copied, not split into facts: the model returns each statement as columns
+  (headings once) and rows (label and values in column order), and code dates every value
+  from its column, checking the model's column date against the year printed in the heading.
+  A value can no longer land in the wrong year on its own (Gemini once dated "cash at
+  beginning of year" at the start of the year).
+- Every table cell is checked by position, without an LLM: the row is found by its label and
+  the value columns by their headings, from the word boxes of the text layer (pdfplumber) or
+  of the OCR (Tesseract). Same number in the same column → `verified_table`; the number is in
+  another column of that row → `wrong_column` (not used by the model, shown for review).
 - Statement subtotals add up; balance sheet balances; cash reconciles.
+- Extraction quality is measured, not judged by eye: hand-verified gold sets
+  (`packages/agents/tests/fixtures/gold/`, Senus FY2026 scan and BLK FY2026 text PDF) and
+  `python -m agents.ingestion.evaluate gold.json report.json` give accuracy per value, telling
+  wrong numbers from right numbers in the wrong period and from missing rows.
 - The same figure agrees across documents (e.g. FY2025 in the annual report vs the comparative
   in the half-year); conflicts are surfaced with both sources.
 - Every assumption cites at least one document, page and quote.
