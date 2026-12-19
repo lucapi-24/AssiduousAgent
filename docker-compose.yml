@@ -11,6 +11,14 @@ x-api-env: &api-env
   LLM_PROVIDER: ${LLM_PROVIDER:-gemini}
   GEMINI_API_KEY: ${GEMINI_API_KEY:-}
   ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  # Sign-up e-mails go to Mailpit (http://localhost:8025) unless SMTP_HOST points elsewhere.
+  EMAIL_BACKEND: smtp
+  EMAIL_FROM: ${EMAIL_FROM:-Assiduous <no-reply@assiduous.local>}
+  SMTP_HOST: ${SMTP_HOST:-mailpit}
+  SMTP_PORT: ${SMTP_PORT:-1025}
+  SMTP_USERNAME: ${SMTP_USERNAME:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  SMTP_SECURITY: ${SMTP_SECURITY:-none}
 
 # API, worker and migrations share one image: built once, stored once.
 x-api-image: &api-image
@@ -44,6 +52,12 @@ services:
       interval: 5s
       retries: 10
 
+  # Catches outgoing e-mail in development: web inbox at http://localhost:8025.
+  mailpit:
+    restart: unless-stopped
+    image: axllent/mailpit:v1.35
+    ports: ["127.0.0.1:8025:8025"]
+
   migrate:
     <<: *api-image
     environment: *api-env
@@ -62,6 +76,7 @@ services:
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
+      mailpit: { condition: service_started }
 
   worker:
     restart: unless-stopped
@@ -85,6 +100,7 @@ services:
     build: { context: ., dockerfile: apps/web/Dockerfile }
     environment:
       API_URL: http://api:8000
+      SIGNUP_TOKEN_TTL_MINUTES: ${SIGNUP_TOKEN_TTL_MINUTES:-15}
     ports: ["127.0.0.1:3000:3000"]
     depends_on:
       api: { condition: service_healthy }

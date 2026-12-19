@@ -12,11 +12,13 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from assiduous_api.api.routes.auth import email_sender
 from assiduous_api.core.config import Settings, get_settings
 from assiduous_api.core.security import create_access_token, hash_password
 from assiduous_api.db.session import get_session
 from assiduous_api.main import create_app
 from assiduous_api.models import Organisation, User, UserRole
+from assiduous_api.services.email import OutgoingEmail
 
 FIXTURES = Path(__file__).parents[4] / "packages" / "docproc" / "tests" / "fixtures"
 PASSWORD = "a-long-test-password"  # noqa: S105
@@ -44,8 +46,25 @@ async def sessionmaker(settings: Settings) -> AsyncIterator[async_sessionmaker[A
     maker = async_sessionmaker(engine, expire_on_commit=False)
     yield maker
     async with engine.begin() as conn:
-        await conn.execute(text("TRUNCATE organisations, users, companies, documents CASCADE"))
+        await conn.execute(
+            text("TRUNCATE organisations, users, companies, documents, email_verifications CASCADE")
+        )
     await engine.dispose()
+
+
+class Outbox:
+    """Collects e-mails instead of sending them."""
+
+    def __init__(self) -> None:
+        self.sent: list[OutgoingEmail] = []
+
+    async def send(self, message: OutgoingEmail) -> None:
+        self.sent.append(message)
+
+
+@pytest.fixture
+def outbox() -> Outbox:
+    return Outbox()
 
 
 @pytest.fixture
@@ -55,7 +74,10 @@ def queue() -> FakeQueue:
 
 @pytest.fixture
 async def client(
-    settings: Settings, sessionmaker: async_sessionmaker[AsyncSession], queue: FakeQueue
+    settings: Settings,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    queue: FakeQueue,
+    outbox: Outbox,
 ) -> AsyncIterator[httpx.AsyncClient]:
     app = create_app(settings, queue=queue)
     app.state.queue = queue
@@ -66,6 +88,7 @@ async def client(
 
     app.dependency_overrides[get_session] = session_override
     app.dependency_overrides[get_settings] = lambda: settings
+    app.dependency_overrides[email_sender] = lambda: outbox
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test/api/v1") as c:
         yield c

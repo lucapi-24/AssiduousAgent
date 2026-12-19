@@ -6,11 +6,9 @@ import getpass
 
 from sqlalchemy import func, select
 
-from assiduous_api.core.security import hash_password
+from assiduous_api.core.security import WeakPasswordError, check_password_policy, hash_password
 from assiduous_api.db.session import get_sessionmaker
 from assiduous_api.models import Organisation, User, UserRole
-
-MIN_PASSWORD_LENGTH = 12
 
 
 async def create_user(org_name: str, email: str, name: str, role: UserRole, password: str) -> None:
@@ -47,9 +45,10 @@ def main() -> None:
     args = parser.parse_args()
 
     password = getpass.getpass("Password: ")
-    if len(password) < MIN_PASSWORD_LENGTH:
-        msg = f"Password must have at least {MIN_PASSWORD_LENGTH} characters"
-        raise SystemExit(msg)
+    try:
+        check_password_policy(password, email=args.email)
+    except WeakPasswordError as exc:
+        raise SystemExit(str(exc)) from exc
     asyncio.run(create_user(args.org, args.email, args.name, UserRole(args.role), password))
 
 

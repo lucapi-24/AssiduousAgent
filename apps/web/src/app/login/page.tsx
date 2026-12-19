@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Suspense } from "react";
 
 import { BrandMark } from "@/components/icons";
@@ -20,6 +21,12 @@ export default function LoginPage() {
         <Suspense>
           <LoginForm />
         </Suspense>
+        <p className="text-center text-sm text-zinc-600">
+          New to Assiduous?{" "}
+          <Link href="/signup" className="font-semibold text-brand">
+            Create an account
+          </Link>
+        </p>
       </div>
     </main>
   );

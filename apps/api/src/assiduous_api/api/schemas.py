@@ -24,6 +24,36 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=200)
 
 
+# Deliberately loose (full validation is the code we e-mail); rejects obvious typos.
+_EMAIL_PATTERN = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
+
+
+class SignupCodeRequest(BaseModel):
+    email: str = Field(max_length=254, pattern=_EMAIL_PATTERN)
+
+
+class SignupCodeResponse(BaseModel):
+    expires_in_seconds: int
+    resend_after_seconds: int
+
+
+class SignupVerifyRequest(BaseModel):
+    email: str = Field(max_length=254, pattern=_EMAIL_PATTERN)
+    code: str = Field(pattern=r"^\d{6}$")
+
+
+class SignupVerifyResponse(BaseModel):
+    signup_token: str
+
+
+class SignupCompleteRequest(BaseModel):
+    signup_token: str = Field(min_length=1, max_length=2048)
+    full_name: str = Field(min_length=1, max_length=200)
+    organisation_name: str = Field(min_length=1, max_length=200)
+    # The policy (length, repetition, e-mail) is checked by the service with clear messages.
+    password: str = Field(min_length=1, max_length=200)
+
+
 class _FromOrm(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

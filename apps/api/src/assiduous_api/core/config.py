@@ -40,6 +40,28 @@ class Settings(BaseSettings):
     llm_fast_model: str | None = None
     llm_strong_model: str | None = None
 
+    # Self-service sign-up: e-mail -> one-time code -> password.
+    signup_enabled: bool = True
+    signup_code_ttl_minutes: int = Field(default=15, ge=5, le=60)
+    signup_code_max_attempts: int = Field(default=5, ge=1, le=10)
+    signup_resend_cooldown_seconds: int = Field(default=60, ge=0, le=3600)
+    signup_max_codes_per_email_per_hour: int = Field(default=5, ge=1, le=50)
+    signup_max_codes_per_ip_per_hour: int = Field(default=20, ge=1, le=1000)
+    # Time allowed between entering the code and choosing the password.
+    signup_token_ttl_minutes: int = Field(default=15, ge=5, le=60)
+
+    # Outgoing e-mail. "console" only logs the message (local development and tests);
+    # "smtp" works with any provider, e.g. Brevo's free plan or Gmail with an app password.
+    email_backend: Literal["console", "smtp"] = "console"
+    email_from: str = "Assiduous <no-reply@localhost>"
+    smtp_host: str | None = None
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_username: str | None = None
+    smtp_password: SecretStr | None = None
+    # "starttls" (port 587), "ssl" (implicit TLS, port 465) or "none" (local catchers only).
+    smtp_security: Literal["starttls", "ssl", "none"] = "starttls"
+    smtp_timeout_seconds: float = Field(default=10, gt=0, le=60)
+
     @property
     def llm_api_key(self) -> SecretStr | None:
         return self.gemini_api_key if self.llm_provider == "gemini" else self.anthropic_api_key
@@ -54,6 +76,13 @@ class Settings(BaseSettings):
         if self.is_deployed and (secret == _INSECURE_DEFAULT or len(secret) < _MIN_SECRET_LENGTH):
             msg = "JWT_SECRET must be set to a random value of at least 32 characters"
             raise ValueError(msg)
+        if self.is_deployed and self.signup_enabled:
+            if self.email_backend != "smtp" or not self.smtp_host:
+                msg = "Sign-up needs EMAIL_BACKEND=smtp and SMTP_HOST when deployed"
+                raise ValueError(msg)
+            if self.smtp_security == "none":
+                msg = "SMTP_SECURITY=none is only allowed for local development"
+                raise ValueError(msg)
         return self
 
 

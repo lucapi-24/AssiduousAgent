@@ -4,7 +4,14 @@ from enum import StrEnum
 
 from agents import StageName
 
-__all__ = ["DocumentStatus", "RunStatus", "Scenario", "StageName", "UserRole"]
+__all__ = [
+    "DocumentStatus",
+    "RunStatus",
+    "Scenario",
+    "StageName",
+    "UserRole",
+    "VerificationPurpose",
+]
 
 
 class UserRole(StrEnum):
@@ -35,3 +42,7 @@ class Scenario(StrEnum):
     BASE = "base"
     UPSIDE = "upside"
     DOWNSIDE = "downside"
+
+
+class VerificationPurpose(StrEnum):
+    SIGNUP = "signup"  # prove ownership of an e-mail before an account is created

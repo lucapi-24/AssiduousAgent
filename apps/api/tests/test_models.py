@@ -15,6 +15,7 @@ EXPECTED_TABLES = {
     "extracted_facts",
     "historical_overrides",
     "forecast_overrides",
+    "email_verifications",
 }
 
 
