@@ -1,5 +1,6 @@
 """Golden test: historicals from the real Senus FY2026 annual report extraction (Gemini)."""
 
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -8,6 +9,7 @@ import pytest
 
 from agents.facts import FactRecord, annual_year_ends, load_report, to_figures
 from agents.historicals import NoAnnualFiguresError, build_stage, payload, stage_output
+from agents.ingestion.schemas import CanonicalKey
 from fin_engine import Line, Origin, Override, Severity
 
 REPORT = Path(__file__).parent / "fixtures" / "senus_annual_report_fy2026.json"
@@ -92,3 +94,30 @@ def test_no_annual_figures_is_an_error(records: list[FactRecord]) -> None:
     narrative = [r for r in records if r.amount is None]
     with pytest.raises(NoAnnualFiguresError):
         build_stage(narrative)
+
+
+def test_opening_cash_dated_at_the_start_of_the_year_is_moved_to_its_column(
+    records: list[FactRecord],
+) -> None:
+    # Gemini sometimes dates "cash at beginning of year" by the balance date (30 June 2025 for
+    # the FY2026 column). Unfixed, FY2025 fails cash_reconciles by its net change and FY2024
+    # looks like a year with a half-extracted cash flow.
+    def year_earlier(r: FactRecord) -> FactRecord:
+        assert r.period_end is not None
+        earlier = r.period_end.replace(year=r.period_end.year - 1).isoformat()
+        return replace(r, fact=r.fact.model_copy(update={"period_end": earlier}))
+
+    misdated = [
+        year_earlier(r) if r.fact.canonical_key is CanonicalKey.OPENING_CASH else r for r in records
+    ]
+
+    h = build_stage(misdated).historicals
+
+    assert h.passed, [c.detail for c in h.checks if not c.passed]
+    assert h.year("FY2025").get(Line.OPENING_CASH) == Decimal(424639)
+    assert [i.severity for i in h.issues if i.period == "FY2024"] == [Severity.WARNING]
+
+
+def test_correctly_dated_opening_cash_is_left_alone(records: list[FactRecord]) -> None:
+    opening = {f.period_end: f.amount for f in to_figures(records) if f.line is Line.OPENING_CASH}
+    assert opening == {date(2025, 6, 30): Decimal(424639), date(2026, 6, 30): Decimal(140135)}

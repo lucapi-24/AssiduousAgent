@@ -34,7 +34,9 @@ years it covers (e.g. "grow sales at a CAGR of no less than 50% from 2026 to 203
 number is in brackets or negative). Do not convert units. Set scale to how the column is \
 printed (e.g. a "£'000" column is thousands).
 - period_end: the date the column refers to (YYYY-MM-DD); period_months: 12 for a full year, \
-6 for a half, 0 for a balance at a date.
+6 for a half, 0 for a balance at a date. Rows inside a period column take that column's \
+date, even when they describe its start ("cash at beginning of year" in the FY2026 column is \
+dated at the FY2026 year end).
 - canonical_key: choose the closest key; use "other" and keep the printed label if none fits. \
 Only the statement line itself gets a statement key: breakdowns of a total (revenue by \
 segment, product or geography; analyses in the notes) use kind "kpi", statement "none" and \

@@ -7,6 +7,7 @@ by ``python -m agents.ingestion --out``).
 
 import json
 import uuid
+from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -148,6 +149,38 @@ def annual_year_ends(records: Iterable[FactRecord]) -> list[date]:
     return sorted(e for e in ends if e is not None)
 
 
+def _next_year(day: date) -> date:
+    try:
+        return day.replace(year=day.year + 1)
+    except ValueError:  # 29 February
+        return day.replace(year=day.year + 1, day=28)
+
+
+def _misdated_opening_cash(records: Sequence[FactRecord]) -> set[uuid.UUID]:
+    """Documents whose "cash at beginning of year" facts are dated at the start of the year.
+
+    The model sometimes dates that row by the day the balance refers to (30 June 2025 for the
+    FY2026 column) instead of by its column. Then every opening date sits one year before a
+    cash flow column of the same document, and some opening date matches no column at all.
+    Those documents' opening cash is moved to the column it was printed in.
+    """
+    opening: dict[uuid.UUID, set[date]] = defaultdict(set)
+    columns: dict[uuid.UUID, set[date]] = defaultdict(set)
+    for r in records:
+        end = r.period_end
+        if end is None or r.fact.statement is not Statement.CASH_FLOW:
+            continue
+        if r.fact.canonical_key is K.OPENING_CASH:
+            opening[r.document_id].add(end)
+        elif r.fact.period_months == ANNUAL_MONTHS:
+            columns[r.document_id].add(end)
+    return {
+        doc
+        for doc, dates in opening.items()
+        if not dates <= columns[doc] and {_next_year(d) for d in dates} <= columns[doc]
+    }
+
+
 def to_figures(records: Iterable[FactRecord]) -> list[Figure]:
     """Usable numeric facts as engine figures, ranked by source quality.
 
@@ -155,10 +188,14 @@ def to_figures(records: Iterable[FactRecord]) -> list[Figure]:
     (restated comparatives), then the line's own statement before others. Interim (6-month)
     flows are left for the monthly budget.
     """
+    records = list(records)
+    shifted = _misdated_opening_cash(records)
     figures = []
     for r in records:
         line = _line_for(r.fact)
         end = r.period_end
+        if line is Line.OPENING_CASH and end is not None and r.document_id in shifted:
+            end = _next_year(end)
         if line is None or end is None or r.amount is None or r.status not in USABLE_NUMBERS:
             continue
         if r.fact.statement in _FLOW_STATEMENTS and r.fact.period_months != ANNUAL_MONTHS:
