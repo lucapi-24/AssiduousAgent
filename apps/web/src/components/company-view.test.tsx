@@ -137,11 +137,12 @@ describe("CompanyView plans and documents", () => {
     );
   });
 
-  it("offers to reprocess only documents processed with an older extraction", async () => {
+  it("flags documents processed with an older extraction and reprocesses any processed one", async () => {
     render(<CompanyView />);
     const reprocess = await screen.findByRole("button", { name: "Reprocess old.pdf" });
     expect(screen.getAllByText("older extraction")).toHaveLength(1);
-    expect(screen.queryByRole("button", { name: "Reprocess ar.pdf" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reprocess ar.pdf" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reprocess hy.pdf" })).not.toBeInTheDocument();
     await vi.waitFor(() => expect(reprocess).toBeEnabled());
     fireEvent.click(reprocess);
     await vi.waitFor(() => expect(postJson).toHaveBeenCalledWith("/documents/d2/reprocess", {}));

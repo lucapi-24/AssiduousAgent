@@ -230,18 +230,18 @@ export function CompanyView() {
                           <StatusBadge status={d.status} />
                         )}
                         {d.extraction_outdated && !d.archived_at && !BUSY.has(d.status) && (
-                          <>
-                            <span title="Processed with an earlier version of the extraction. Reprocess to apply the current one; plans started afterwards use the new figures.">
-                              <Badge tone="warn">older extraction</Badge>
-                            </span>
-                            <LinkButton
-                              onClick={() => void reprocess(d.id)}
-                              disabled={busy}
-                              label={`Reprocess ${d.filename}`}
-                            >
-                              Reprocess
-                            </LinkButton>
-                          </>
+                          <span title="Processed with an earlier version of the extraction. Reprocess to apply the current one; plans started afterwards use the new figures.">
+                            <Badge tone="warn">older extraction</Badge>
+                          </span>
+                        )}
+                        {(d.status === "processed" || d.status === "discarded") && !d.archived_at && (
+                          <LinkButton
+                            onClick={() => void reprocess(d.id)}
+                            disabled={busy}
+                            label={`Reprocess ${d.filename}`}
+                          >
+                            Reprocess
+                          </LinkButton>
                         )}
                         {d.status === "failed" && !d.archived_at && (
                           <LinkButton
