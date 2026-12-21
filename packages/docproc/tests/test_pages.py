@@ -1,4 +1,5 @@
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 
 import pytest
@@ -80,3 +81,10 @@ def test_quote_is_located_on_a_scanned_page(scanned_pnl: bytes) -> None:
     words = page_words(scanned_pnl, 1)
     marked = locate_quote(words, "Turnover 998,002 652,112")
     assert any(w.text.replace(",", "").startswith("998002") for w in marked)
+
+
+def test_pages_render_safely_from_many_threads(senus_agm: bytes) -> None:
+    # PDFium is not thread-safe; unguarded, this fails with "Failed to load page/document".
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        images = list(pool.map(lambda _: render_page_png(senus_agm, 1, dpi=50), range(64)))
+    assert len(set(images)) == 1

@@ -10,9 +10,9 @@ from collections import defaultdict
 from collections.abc import Sequence
 
 import pdfplumber
-import pypdfium2 as pdfium
 from PIL import Image, ImageDraw
 
+from docproc import _pdfium
 from docproc.pages import (
     MIN_TEXT_CHARS,
     OCR_PASSES,
@@ -72,11 +72,7 @@ def render_highlight(
     data: bytes, page_number: int, marked: Sequence[Word], *, dpi: int = 110
 ) -> bytes:
     """PNG of the page with one box around each marked line."""
-    pdf = pdfium.PdfDocument(data)
-    try:
-        image = pdf[page_number - 1].render(scale=dpi / 72).to_pil().convert("RGBA")
-    finally:
-        pdf.close()
+    image = _pdfium.render(data, page_number - 1, dpi=dpi).convert("RGBA")
     overlay = Image.new("RGBA", image.size, (0, 0, 0, 0))
     draw = ImageDraw.Draw(overlay)
     scale = dpi / 72

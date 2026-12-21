@@ -9,9 +9,10 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 import pdfplumber
-import pypdfium2 as pdfium
 import pytesseract
 from PIL import ImageFilter
+
+from docproc import _pdfium
 
 logger = logging.getLogger(__name__)
 
@@ -73,23 +74,14 @@ class PageContent:
 
 def render_page_png(data: bytes, page_number: int, *, dpi: int = 150) -> bytes:
     """Render one page (1-based) to PNG, e.g. to show a scanned page to a vision model."""
-    pdf = pdfium.PdfDocument(data)
-    try:
-        image = pdf[page_number - 1].render(scale=dpi / 72).to_pil()
-    finally:
-        pdf.close()
+    image = _pdfium.render(data, page_number - 1, dpi=dpi)
     buffer = io.BytesIO()
     image.save(buffer, format="PNG", optimize=True)
     return buffer.getvalue()
 
 
 def _render(data: bytes, index: int, dpi: int, blur: float) -> Any:
-    # One PdfDocument per call: pdfium handles must not be shared between threads.
-    pdf = pdfium.PdfDocument(data)
-    try:
-        image = pdf[index].render(scale=dpi / 72, grayscale=True).to_pil()
-    finally:
-        pdf.close()
+    image = _pdfium.render(data, index, dpi=dpi, grayscale=True)
     return image.filter(ImageFilter.GaussianBlur(blur)) if blur else image
 
 

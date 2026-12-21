@@ -3,7 +3,7 @@
 import hashlib
 from dataclasses import dataclass
 
-import pypdfium2 as pdfium
+from docproc import _pdfium
 
 PDF_MAGIC = b"%PDF-"
 
@@ -27,14 +27,10 @@ def inspect_pdf(data: bytes, *, max_bytes: int, max_pages: int) -> PdfInfo:
         msg = f"File exceeds the {max_bytes // (1024 * 1024)} MB limit"
         raise InvalidPdfError(msg)
     try:
-        pdf = pdfium.PdfDocument(data)
-    except pdfium.PdfiumError as exc:
+        pages = _pdfium.page_count(data)
+    except _pdfium.PdfiumError as exc:
         msg = "PDF is corrupt or password protected"
         raise InvalidPdfError(msg) from exc
-    try:
-        pages = len(pdf)
-    finally:
-        pdf.close()
     if pages == 0:
         msg = "PDF has no pages"
         raise InvalidPdfError(msg)
