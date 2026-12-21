@@ -2,6 +2,7 @@
 
 import { Fragment, useState, type FormEvent } from "react";
 
+import { uniqueCitations } from "@/lib/citations";
 import { formatAmount, formatKpi, humanise } from "@/lib/format";
 import type { HistoricalLine, HistoricalsPayload, Origin } from "@/lib/types";
 
@@ -185,9 +186,9 @@ function LineDetail({
       setBusy(false);
     }
   };
-  const sources = (value?.sources ?? [])
-    .map((id) => payload.sources[id])
-    .filter((s) => s !== undefined);
+  const sources = uniqueCitations(
+    (value?.sources ?? []).map((id) => payload.sources[id]).filter((s) => s !== undefined),
+  );
 
   return (
     <section aria-label="Line detail" className="rounded-lg border border-zinc-200 p-4">

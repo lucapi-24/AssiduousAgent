@@ -14,7 +14,10 @@ const drivers: Driver[] = [
     method: "judgement",
     baseline: "2.6002",
     rationale: "FY2026 includes the Loamin acquisition",
-    sources: [{ document_id: "d", page: 4, quote: "acquisition of Loamin Limited" }],
+    sources: [
+      { document_id: "d", page: 4, quote: "acquisition of Loamin Limited" },
+      { document_id: "d", page: 4, quote: "acquisition of Loamin Limited " }, // cited twice
+    ],
     overrides: [],
   },
 ];

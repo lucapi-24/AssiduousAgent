@@ -2,6 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 
+import { uniqueCitations } from "@/lib/citations";
 import { formatDriverValue, parseDriverInput } from "@/lib/format";
 import type { AssumptionsPayload, Driver, DriverMethod } from "@/lib/types";
 
@@ -69,12 +70,11 @@ export function DriversView({
               <li key={i} className="text-sm">
                 {r.text}
                 <ul className="mt-1 ml-4 flex flex-col gap-2">
-                  {r.sources
-                    .map((s) => payload.sources[s])
-                    .filter((s) => s !== undefined)
-                    .map((s, j) => (
-                      <CitationItem key={j} citation={s} documents={documents} />
-                    ))}
+                  {uniqueCitations(
+                    r.sources.map((s) => payload.sources[s]).filter((s) => s !== undefined),
+                  ).map((s, j) => (
+                    <CitationItem key={j} citation={s} documents={documents} />
+                  ))}
                 </ul>
               </li>
             ))}
@@ -109,6 +109,7 @@ function DriverRow({
   onOverride?: (driver: string, value: string, reason: string) => Promise<void>;
 }) {
   const method = METHOD[d.method];
+  const cited = uniqueCitations(d.sources).length;
   return (
     <>
       <tr className="border-b border-zinc-100 align-top">
@@ -132,13 +133,13 @@ function DriverRow({
         </td>
         <td className="py-2 pl-4" title={method.help}>
           <Badge tone={method.tone}>{method.label}</Badge>
-          {d.sources.length > 0 ? (
+          {cited > 0 ? (
             <button
               onClick={onToggle}
               aria-expanded={open}
               className="ml-1 text-xs font-semibold text-brand hover:underline"
             >
-              {d.sources.length} {d.sources.length === 1 ? "source" : "sources"} {open ? "▴" : "▾"}
+              {cited} {cited === 1 ? "source" : "sources"} {open ? "▴" : "▾"}
             </button>
           ) : (
             <span className="ml-1 text-xs text-zinc-500">no source</span>
@@ -150,7 +151,7 @@ function DriverRow({
         <tr>
           <td colSpan={4} className="bg-zinc-50 p-4">
             <ul className="flex flex-col gap-3">
-              {d.sources.map((s, i) => (
+              {uniqueCitations(d.sources).map((s, i) => (
                 <CitationItem key={i} citation={s} documents={documents} />
               ))}
             </ul>
