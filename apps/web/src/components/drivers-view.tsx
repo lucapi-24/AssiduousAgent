@@ -132,7 +132,17 @@ function DriverRow({
         </td>
         <td className="py-2 pl-4" title={method.help}>
           <Badge tone={method.tone}>{method.label}</Badge>
-          <span className="ml-1 text-xs text-zinc-500">{d.sources.length} cited</span>
+          {d.sources.length > 0 ? (
+            <button
+              onClick={onToggle}
+              aria-expanded={open}
+              className="ml-1 text-xs font-semibold text-brand hover:underline"
+            >
+              {d.sources.length} {d.sources.length === 1 ? "source" : "sources"} {open ? "▴" : "▾"}
+            </button>
+          ) : (
+            <span className="ml-1 text-xs text-zinc-500">no source</span>
+          )}
         </td>
         <td className="py-2 pl-4 text-zinc-600">{d.rationale}</td>
       </tr>

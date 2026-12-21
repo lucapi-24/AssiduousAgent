@@ -29,9 +29,7 @@ describe("DriversView", () => {
 
   it("converts a percent override to a fraction", async () => {
     const onOverride = vi.fn().mockResolvedValue(undefined);
-    render(
-      <DriversView drivers={drivers} payload={null} documents={{}} onOverride={onOverride} />,
-    );
+    render(<DriversView drivers={drivers} payload={null} documents={{}} onOverride={onOverride} />);
     fireEvent.click(screen.getByRole("button", { name: /Capex and capitalised/ }));
     expect(screen.getByText("acquisition of Loamin Limited")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("New value (%)"), { target: { value: "3" } });
@@ -39,6 +37,21 @@ describe("DriversView", () => {
     fireEvent.click(screen.getByRole("button", { name: "Override" }));
     await vi.waitFor(() =>
       expect(onOverride).toHaveBeenCalledWith("investment_to_revenue", "0.03", "board plan"),
+    );
+  });
+
+  it("opens a driver's sources from its source count, with links to each document", () => {
+    render(<DriversView drivers={drivers} payload={null} documents={{ d: "ar.pdf" }} />);
+    const toggle = screen.getByRole("button", { name: /1 source/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(
+      screen.getByRole("button", { name: "View source in ar.pdf, page 4" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open ar.pdf" })).toHaveAttribute(
+      "href",
+      "/api/backend/documents/d/file#page=4",
     );
   });
 });
