@@ -10,7 +10,12 @@ import structlog
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from agents.ingestion import IngestionConfig, IngestionResult, ingest_document
+from agents.ingestion import (
+    EXTRACTION_VERSION,
+    IngestionConfig,
+    IngestionResult,
+    ingest_document,
+)
 from agents.llm import StructuredLLM
 from assiduous_api.models import (
     AgentEvent,
@@ -77,6 +82,7 @@ def _persist(session: AsyncSession, document: Document, result: IngestionResult)
     document.llm_usage = [asdict(u) for u in result.usage]
     document.status = DocumentStatus.DISCARDED if result.discarded else DocumentStatus.PROCESSED
     document.processed_at = datetime.now(UTC)
+    document.extraction_version = EXTRACTION_VERSION
 
 
 async def run_ingestion(

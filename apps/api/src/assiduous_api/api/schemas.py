@@ -5,10 +5,10 @@ from decimal import Decimal
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 from agents import StageName
-from agents.ingestion import DocumentType, Verification
+from agents.ingestion import EXTRACTION_VERSION, DocumentType, Verification
 from assiduous_api.models import DocumentStatus, RunStatus, Scenario
 from fin_engine import DriverKey, Line
 from fin_engine.forecast import Input
@@ -83,6 +83,14 @@ class DocumentOut(_FromOrm):
     created_at: datetime
     processed_at: datetime | None
     archived_at: datetime | None = None
+    extraction_version: str | None = None
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def extraction_outdated(self) -> bool:
+        """Processed with an earlier extraction: reprocessing would apply the current one."""
+        done = self.status in {DocumentStatus.PROCESSED, DocumentStatus.DISCARDED}
+        return done and self.extraction_version != EXTRACTION_VERSION
 
 
 class DocumentDetail(DocumentOut):

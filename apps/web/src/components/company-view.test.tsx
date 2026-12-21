@@ -72,6 +72,23 @@ describe("CompanyView plans and documents", () => {
             created_at: "2026-12-10T10:00:00Z",
             processed_at: "2026-12-16T10:00:00Z",
             archived_at: null,
+            extraction_version: "2",
+            extraction_outdated: false,
+          },
+          {
+            id: "d2",
+            company_id: "c1",
+            filename: "old.pdf",
+            size_bytes: 1,
+            status: "processed",
+            page_count: 3,
+            document_type: "agm_statement",
+            error: null,
+            created_at: "2026-12-10T10:00:00Z",
+            processed_at: "2026-12-11T10:00:00Z",
+            archived_at: null,
+            extraction_version: null,
+            extraction_outdated: true,
           },
         ]);
       if (path === "/companies/c1/plan-runs")
@@ -103,5 +120,15 @@ describe("CompanyView plans and documents", () => {
     await vi.waitFor(() =>
       expect(postJson).toHaveBeenCalledWith("/documents/d1/archived", { archived: true }, "PUT"),
     );
+  });
+
+  it("offers to reprocess only documents processed with an older extraction", async () => {
+    render(<CompanyView />);
+    const reprocess = await screen.findByRole("button", { name: "Reprocess old.pdf" });
+    expect(screen.getAllByText("older extraction")).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Reprocess ar.pdf" })).not.toBeInTheDocument();
+    await vi.waitFor(() => expect(reprocess).toBeEnabled());
+    fireEvent.click(reprocess);
+    await vi.waitFor(() => expect(postJson).toHaveBeenCalledWith("/documents/d2/reprocess", {}));
   });
 });

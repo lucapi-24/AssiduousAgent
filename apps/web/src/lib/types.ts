@@ -34,6 +34,8 @@ export interface DocumentOut {
   created_at: string;
   processed_at: string | null;
   archived_at?: string | null; // set aside: plans no longer read it
+  extraction_version?: string | null;
+  extraction_outdated?: boolean; // processed with an earlier extraction: can be reprocessed
 }
 
 export interface AgentEvent {

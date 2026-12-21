@@ -4,7 +4,7 @@ import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from agents.ingestion import IngestionConfig
+from agents.ingestion import EXTRACTION_VERSION, IngestionConfig
 from agents.ingestion.schemas import (
     CanonicalKey,
     DocumentClassification,
@@ -169,9 +169,12 @@ async def test_ingestion_persists_results_and_events(
         config=IngestionConfig(page_image_dpi=50),
     )
 
+    assert uploaded.json()["extraction_outdated"] is False  # not processed yet
     detail = (await client.get(f"/documents/{document_id}", headers=headers)).json()
     assert detail["status"] == "processed"
     assert detail["document_type"] == "annual_report"
+    assert detail["extraction_version"] == EXTRACTION_VERSION
+    assert detail["extraction_outdated"] is False
     assert {c["name"]: c["passed"] for c in detail["checks"]} == {"gross_profit_ties": True}
 
     facts = (await client.get(f"/documents/{document_id}/facts", headers=headers)).json()

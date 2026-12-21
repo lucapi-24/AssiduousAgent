@@ -115,6 +115,19 @@ export function CompanyView() {
     }
   };
 
+  const reprocess = async (documentId: string) => {
+    setBusy(true);
+    setActionError(null);
+    try {
+      await postJson(`/documents/${documentId}/reprocess`, {});
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : "Could not reprocess it");
+    } finally {
+      setBusy(false);
+      await refresh();
+    }
+  };
+
   if (error) return <ErrorText error={error} />;
   if (!data) return <Muted>Loading…</Muted>;
   const { company, documents, runs, plan } = data;
@@ -215,6 +228,20 @@ export function CompanyView() {
                           <Badge>set aside</Badge>
                         ) : (
                           <StatusBadge status={d.status} />
+                        )}
+                        {d.extraction_outdated && !d.archived_at && !BUSY.has(d.status) && (
+                          <>
+                            <span title="Processed with an earlier version of the extraction. Reprocess to apply the current one; plans started afterwards use the new figures.">
+                              <Badge tone="warn">older extraction</Badge>
+                            </span>
+                            <LinkButton
+                              onClick={() => void reprocess(d.id)}
+                              disabled={busy}
+                              label={`Reprocess ${d.filename}`}
+                            >
+                              Reprocess
+                            </LinkButton>
+                          </>
                         )}
                         {!BUSY.has(d.status) && (
                           <LinkButton
