@@ -538,6 +538,21 @@ class _YearSolver:
         for line in list(self.pending):
             self._resolve_default(line)
 
+    def choose_jointly(self) -> None:
+        """Settle duplicates by any identity that ties before any falls back to "most cited".
+
+        Identities run in order and resolve leftovers by default, so a cash flow subtotal with
+        two candidates (e.g. the "Net cash used in investing activities" row and a component the
+        model also tagged as the total) would be fixed by its own identity, which has no breakdown
+        to choose with, before ``net_change_in_cash_ties`` could pick the combination that ties.
+        """
+        while True:
+            pending = len(self.pending)
+            for identity in IDENTITIES:
+                self._choose_candidates(identity)
+            if len(self.pending) == pending:
+                return
+
     def _choose_candidates(self, identity: Identity) -> None:
         members = [identity.total, *(line for line, _ in identity.parts)]
         multi = [m for m in members if m in self.pending]
@@ -730,6 +745,7 @@ def build_historicals(
                 solver.resolved[line] = LineValue(
                     ov.amount, Origin.OVERRIDE, (f"override:{ov.author}",), ov.reason
                 )
+        solver.choose_jointly()
         for identity in IDENTITIES:
             solver.apply(identity)
         solver.resolve_remaining()

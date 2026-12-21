@@ -131,6 +131,34 @@ def test_identity_picks_the_candidate_that_ties() -> None:
     assert h.passed
 
 
+def test_cash_flow_subtotals_are_chosen_by_the_net_change_in_cash() -> None:
+    # Senus FY2026: the extraction also tagged a component above each subtotal with the
+    # subtotal's key. Only the real subtotals add up to the net decrease in cash.
+    figures = [
+        fig(Line.CASH_FROM_OPERATIONS, 1453768, label="Cash generated from operations"),
+        fig(Line.CASH_FROM_OPERATIONS, 1450291, label="Net cash from operating activities"),
+        fig(Line.CAPEX, -29082),
+        fig(Line.CAPITALISED_DEVELOPMENT, -2565885),
+        fig(Line.CASH_FROM_INVESTING, 12945, label="Receipts from sales of tangible assets"),
+        fig(Line.CASH_FROM_INVESTING, -2582022, label="Net cash used in investment activities"),
+        fig(Line.PROCEEDS_SHARE_ISSUE, 1130004),
+        fig(Line.REPAYMENT_BORROWINGS, -9318),
+        fig(Line.CASH_FROM_FINANCING, 6132, label="Capital element of hire purchase contracts"),
+        fig(Line.CASH_FROM_FINANCING, 1126818, label="Net cash from financing activities"),
+        fig(Line.NET_CHANGE_IN_CASH, -4913),
+    ]
+    h = build_historicals(figures, [FY26])
+    year = h.years[0]
+    assert year.get(Line.CASH_FROM_OPERATIONS) == Decimal(1450291)
+    assert year.get(Line.CASH_FROM_INVESTING) == Decimal(-2582022)
+    assert year.get(Line.CASH_FROM_FINANCING) == Decimal(1126818)
+    # The components left out of the breakdown show up as the visible "other" lines.
+    assert year.get(Line.OTHER_INVESTING) == Decimal(12945)
+    assert year.get(Line.OTHER_FINANCING) == Decimal(6132)
+    assert all(c.passed for c in h.checks if c.name == "net_change_in_cash_ties")
+    assert not [i for i in h.issues if "sources disagree" in i.message]
+
+
 def test_operating_profit_reported_before_exceptional_items() -> None:
     # Only "operating loss" before exceptional items was extracted, not the line after them.
     figures = [
