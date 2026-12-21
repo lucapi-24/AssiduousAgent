@@ -10,6 +10,7 @@ x-api-env: &api-env
   STORAGE_DIR: /data/storage
   LLM_PROVIDER: ${LLM_PROVIDER:-gemini}
   GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+  GEMINI_RPM: ${GEMINI_RPM:-8}
   ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
   # Sign-up e-mails go to Mailpit (http://localhost:8025) unless SMTP_HOST points elsewhere.
   EMAIL_BACKEND: smtp

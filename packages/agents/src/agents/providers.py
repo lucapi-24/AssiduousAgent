@@ -28,18 +28,29 @@ DEFAULT_CONCURRENCY: dict[Provider, int] = {"gemini": 3, "anthropic": 4}
 DEFAULT_EXTRACT_EFFORT: dict[Provider, Effort] = {"gemini": "low", "anthropic": "medium"}
 
 
+# Requests per minute per Gemini model, shared by every document a process handles. Below the
+# free tier's per-minute quota so calls queue instead of hitting 429 and waiting a minute.
+GEMINI_DEFAULT_RPM = 8
 # Answers when the default Gemini model is out of capacity (503), a common free-tier failure.
 GEMINI_FALLBACK_MODEL = "gemini-3.1-flash-lite"
 
 
 def build_llm(
-    provider: Provider, api_key: str | None, *, fallback_model: str | None = None
+    provider: Provider,
+    api_key: str | None,
+    *,
+    fallback_model: str | None = None,
+    requests_per_minute: int | None = None,
 ) -> StructuredLLM:
     """Imports are local so a deployment only needs the SDK of the provider it uses."""
     if provider == "gemini":
         from agents.gemini import GeminiLLM  # noqa: PLC0415
 
-        return GeminiLLM(api_key=api_key, fallback_model=fallback_model or GEMINI_FALLBACK_MODEL)
+        return GeminiLLM(
+            api_key=api_key,
+            fallback_model=fallback_model or GEMINI_FALLBACK_MODEL,
+            requests_per_minute=requests_per_minute,
+        )
     try:
         from anthropic import AsyncAnthropic  # noqa: PLC0415
 

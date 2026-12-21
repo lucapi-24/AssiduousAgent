@@ -41,7 +41,10 @@ def build_llm(settings: Settings) -> StructuredLLM:
     key = settings.llm_api_key
     if key is None:
         return MissingApiKeyLLM(f"{settings.llm_provider.upper()}_API_KEY")
-    return build_provider_llm(settings.llm_provider, key.get_secret_value())
+    # Built once per worker process, so the per-minute limit covers every concurrent job.
+    return build_provider_llm(
+        settings.llm_provider, key.get_secret_value(), requests_per_minute=settings.gemini_rpm
+    )
 
 
 async def ingest_document(

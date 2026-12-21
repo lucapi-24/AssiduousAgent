@@ -7,6 +7,8 @@ from typing import Literal
 from pydantic import Field, PostgresDsn, RedisDsn, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from agents.providers import GEMINI_DEFAULT_RPM
+
 _INSECURE_DEFAULT = "insecure-dev-secret-change-me"
 _MIN_SECRET_LENGTH = 32
 
@@ -35,6 +37,8 @@ class Settings(BaseSettings):
     # LLM provider: "gemini" (free tier of Google AI Studio) or "anthropic".
     llm_provider: Literal["gemini", "anthropic"] = "gemini"
     gemini_api_key: SecretStr | None = None
+    # Requests per minute per Gemini model across all jobs of a worker (free tier: keep low).
+    gemini_rpm: int = Field(default=GEMINI_DEFAULT_RPM, ge=1)
     anthropic_api_key: SecretStr | None = None
     # Optional overrides of the provider's default models.
     llm_fast_model: str | None = None

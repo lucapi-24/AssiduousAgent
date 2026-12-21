@@ -12,6 +12,7 @@ from google.genai import errors, types
 from pydantic import BaseModel, ValidationError
 
 from agents.llm import ContentPart, Effort, LLMError, LLMResult, LLMUsage, TextPart
+from agents.ratelimit import RateLimiter
 
 _THINKING = {
     "low": types.ThinkingLevel.LOW,
@@ -69,6 +70,7 @@ class GeminiLLM:
         timeout_s: float = DEFAULT_TIMEOUT_S,
         attempts: int = DEFAULT_ATTEMPTS,
         fallback_model: str | None = None,
+        requests_per_minute: int | None = None,
     ) -> None:
         """``fallback_model`` answers when the requested model is busy (503) or stalls.
 
@@ -81,6 +83,16 @@ class GeminiLLM:
         self._timeout_s = timeout_s
         self._attempts = attempts
         self._fallback = fallback_model
+        # Quotas are per model, so each model gets its own limiter, shared by every caller.
+        self._rpm = requests_per_minute
+        self._limiters: dict[str, RateLimiter] = {}
+
+    def _limiter(self, model: str) -> RateLimiter | None:
+        if self._rpm is None:
+            return None
+        if model not in self._limiters:
+            self._limiters[model] = RateLimiter(self._rpm, name=model)
+        return self._limiters[model]
 
     def _model_for(self, model: str, attempt: int, busy: bool) -> str:
         if busy and self._fallback and self._fallback != model and attempt % 2 == 1:
@@ -92,6 +104,8 @@ class GeminiLLM:
         model = requested
         for attempt in range(self._attempts):
             model = self._model_for(requested, attempt, busy)
+            if (limiter := self._limiter(model)) is not None:
+                await limiter.acquire()
             started = time.monotonic()
             delay = min(_INITIAL_DELAY_S * 2.0**attempt, _MAX_DELAY_S)
             try:

@@ -24,7 +24,7 @@ from typing import Any
 from agents.cache import CachedLLM
 from agents.ingestion import IngestionConfig, ingest_document
 from agents.llm import StructuredLLM
-from agents.providers import Provider, build_llm
+from agents.providers import GEMINI_DEFAULT_RPM, Provider, build_llm
 from docproc import PageContent, Word
 
 CACHE_DIR = Path(".cache/ingestion")
@@ -60,7 +60,9 @@ async def _run(pdf: bytes, args: argparse.Namespace) -> dict[str, Any]:
         print(f"[{elapsed:6.1f}s] [{kind}] {json.dumps(payload, default=str)[:300]}")
 
     # Each SDK reads its key from the environment.
-    llm: StructuredLLM = build_llm(provider, None, fallback_model=args.fallback_model)
+    llm: StructuredLLM = build_llm(
+        provider, None, fallback_model=args.fallback_model, requests_per_minute=args.rpm
+    )
     pages = None
     # v2: pages carry word positions; older cache entries are ignored and redone.
     pages_path = CACHE_DIR / "pages" / f"v2-{hashlib.sha256(pdf).hexdigest()}.json"
@@ -108,6 +110,12 @@ def main() -> None:
     parser.add_argument("--fast-model", help="Model for classification and page triage")
     parser.add_argument("--strong-model", help="Model for extraction")
     parser.add_argument("--fallback-model", help="Gemini model used when the main one is busy")
+    parser.add_argument(
+        "--rpm",
+        type=int,
+        default=GEMINI_DEFAULT_RPM,
+        help=f"Gemini requests per minute per model (default {GEMINI_DEFAULT_RPM})",
+    )
     parser.add_argument("--no-cache", action="store_true", help="Ignore and do not write .cache/")
     parser.add_argument("-v", "--verbose", action="store_true", help="Log HTTP requests too")
     args = parser.parse_args()

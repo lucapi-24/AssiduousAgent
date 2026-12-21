@@ -80,7 +80,8 @@ The Claude SDK is an optional extra so the default image does not carry it: buil
 `LLM_EXTRAS=anthropic docker compose up --build` (or `uv sync --extra anthropic`) to use it.
 Override models with `LLM_FAST_MODEL` / `LLM_STRONG_MODEL`. Free-tier quotas are per project and
 return 429 when exceeded; the Gemini client backs off and retries (each retry is logged, each call
-has a 180 s timeout). When the model is out of capacity (503) retries alternate with
+has a 180 s timeout). A shared limiter keeps each model under `GEMINI_RPM` requests per minute
+(default 8) across every document a worker processes, so calls queue instead of hitting 429. When the model is out of capacity (503) retries alternate with
 `gemini-3.1-flash-lite` (`--fallback-model`), and extraction runs at most three calls in
 parallel. On the free tier Google may use prompts to improve its products, which is
 acceptable for public filings but not for confidential documents.
