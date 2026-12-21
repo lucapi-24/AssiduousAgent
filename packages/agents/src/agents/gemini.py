@@ -4,6 +4,7 @@ import asyncio
 import logging
 import random
 import time
+from datetime import UTC, date, datetime, timedelta, timezone
 from typing import Any
 
 import httpx
@@ -31,6 +32,9 @@ _STALL_GRACE_S = 10.0  # extra wait on top of the HTTP timeout before cancelling
 _QUOTA_STATUS = 429  # our own per-minute/day quota, not Google's capacity
 _RETRY_STATUS = {408, 429, 500, 502, 503, 504}
 DEFAULT_ATTEMPTS = 6
+# Google resets daily quotas at midnight Pacific time; standard time is close enough (at worst
+# a spent model is tried once more an hour early and marked spent again).
+_QUOTA_TZ = timezone(timedelta(hours=-8))
 _INITIAL_DELAY_S = 4.0
 _MAX_DELAY_S = 60.0
 _BAD_FINISH = {
@@ -61,10 +65,14 @@ def _retry_delay(exc: errors.APIError, attempt: int) -> float:
     return min(_INITIAL_DELAY_S * 2.0**attempt, _MAX_DELAY_S) * random.uniform(0.8, 1.2)  # noqa: S311
 
 
+def _quota_day() -> date:
+    return datetime.now(UTC).astimezone(_QUOTA_TZ).date()
+
+
 def _daily_quota(exc: errors.APIError) -> str | None:
     """The quota id when a 429 means the model's requests *per day* are used up.
 
-    Waiting a minute cannot help then, so the call fails at once with a clear reason.
+    Waiting a minute cannot help then: the model is skipped until the quota resets.
     """
     if exc.code != _QUOTA_STATUS:
         return None
@@ -105,6 +113,8 @@ class GeminiLLM:
         # Quotas are per model, so each model gets its own limiter, shared by every caller.
         self._rpm = requests_per_minute
         self._limiters: dict[str, RateLimiter] = {}
+        # Models whose daily quota is used up: quota day it happened and the quota id.
+        self._spent: dict[str, tuple[date, str]] = {}
 
     def _limiter(self, model: str) -> RateLimiter | None:
         if self._rpm is None:
@@ -118,11 +128,33 @@ class GeminiLLM:
             return self._fallback
         return model
 
+    def _is_spent(self, model: str) -> bool:
+        spent = self._spent.get(model)
+        if spent is not None and spent[0] != _quota_day():
+            del self._spent[model]  # a new quota day: try the model again
+            spent = None
+        return spent is not None
+
+    def _available(self, requested: str, attempt: int, busy: bool) -> str:
+        """The model for this attempt, skipping one whose daily quota is used up."""
+        model = self._model_for(requested, attempt, busy)
+        if not self._is_spent(model):
+            return model
+        other = self._fallback if model == requested else requested
+        if other and other != model and not self._is_spent(other):
+            return other
+        spent = ", ".join(f"{m} ({q})" for m, (_, q) in self._spent.items())
+        msg = (
+            f"Daily Gemini request quota used up for {spent}; it resets at midnight "
+            "Pacific time. Retry the document then."
+        )
+        raise LLMError(msg)
+
     async def _generate(self, requested: str, contents: Any, config: Any) -> tuple[Any, str]:
         busy = False  # capacity problem (503/timeout) seen: alternate with the fallback model
         model = requested
         for attempt in range(self._attempts):
-            model = self._model_for(requested, attempt, busy)
+            model = self._available(requested, attempt, busy)
             if (limiter := self._limiter(model)) is not None:
                 await limiter.acquire()
             started = time.monotonic()
@@ -139,11 +171,18 @@ class GeminiLLM:
                 if exc.code not in _RETRY_STATUS:
                     raise
                 if (quota := _daily_quota(exc)) is not None:
-                    msg = (
-                        f"{model}: daily request quota used up ({quota}); it resets at "
-                        "midnight Pacific time. Retry the document then."
+                    self._spent[model] = (_quota_day(), quota)
+                    if attempt == self._attempts - 1:
+                        msg = f"{model} failed after {self._attempts} attempts ({quota})"
+                        raise LLMError(msg) from exc
+                    next_model = self._available(requested, attempt, busy)  # raises if none
+                    logger.warning(
+                        "%s: daily quota used up (%s), using %s until it resets",
+                        model,
+                        quota,
+                        next_model,
                     )
-                    raise LLMError(msg) from exc
+                    continue
                 reason = f"HTTP {exc.code} {exc.status or ''}".strip()
                 delay = _retry_delay(exc, attempt)
                 busy = busy or exc.code != _QUOTA_STATUS

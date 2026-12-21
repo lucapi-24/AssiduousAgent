@@ -1,5 +1,6 @@
 import asyncio
 import sys
+from datetime import date
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -233,12 +234,8 @@ async def test_gemini_quota_errors_do_not_switch_model(monkeypatch: pytest.Monke
     assert [c.kwargs["model"] for c in generate.await_args_list] == ["gemini-3.8-flash"] * 2
 
 
-async def test_gemini_fails_at_once_when_the_daily_quota_is_used_up(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    sleep = AsyncMock()
-    monkeypatch.setattr("agents.gemini.asyncio.sleep", sleep)
-    quota = errors.ClientError(
+def _daily_quota_error() -> errors.ClientError:
+    return errors.ClientError(
         429,
         {
             "error": {
@@ -256,17 +253,70 @@ async def test_gemini_fails_at_once_when_the_daily_quota_is_used_up(
             }
         },
     )
-    client, generate = _client(_response("{}"))
-    generate.side_effect = quota
 
-    with pytest.raises(LLMError, match="daily request quota used up"):
-        await GeminiLLM(client).parse(
-            model="gemini-3.8-flash",
-            system="Classify.",
-            content=[TextPart("page")],
-            output_type=Answer,
-            max_tokens=500,
-            effort="low",
-        )
+
+async def _classify(llm: GeminiLLM) -> Any:
+    return await llm.parse(
+        model="gemini-3.8-flash",
+        system="Classify.",
+        content=[TextPart("page")],
+        output_type=Answer,
+        max_tokens=500,
+        effort="low",
+    )
+
+
+async def test_gemini_fails_at_once_when_the_daily_quota_is_used_up(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sleep = AsyncMock()
+    monkeypatch.setattr("agents.gemini.asyncio.sleep", sleep)
+    client, generate = _client(_response("{}"))
+    generate.side_effect = _daily_quota_error()
+
+    with pytest.raises(LLMError, match=r"Daily Gemini request quota used up for gemini-3\.8-flash"):
+        await _classify(GeminiLLM(client))
     assert generate.await_count == 1
     sleep.assert_not_awaited()
+
+
+async def test_gemini_uses_the_fallback_while_the_daily_quota_is_used_up(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    sleep = AsyncMock()
+    monkeypatch.setattr("agents.gemini.asyncio.sleep", sleep)
+    answer = '{"company": "Senus PLC", "pages": 31}'
+    client, generate = _client(_response("{}"))
+    generate.side_effect = [_daily_quota_error(), _response(answer), _response(answer)]
+    llm = GeminiLLM(client, fallback_model="gemini-lite")
+
+    with caplog.at_level("WARNING", logger="agents.gemini"):
+        first = await _classify(llm)
+        second = await _classify(llm)  # the spent model is not asked again
+
+    assert [c.kwargs["model"] for c in generate.await_args_list] == [
+        "gemini-3.8-flash",
+        "gemini-lite",
+        "gemini-lite",
+    ]
+    assert first.usage.model == second.usage.model == "gemini-lite"
+    assert "daily quota used up" in caplog.text
+    sleep.assert_not_awaited()
+
+    # Next quota day the requested model is tried again.
+    monkeypatch.setattr("agents.gemini._quota_day", lambda: date(2099, 1, 1))
+    generate.side_effect = [_response(answer)]
+    await _classify(llm)
+    assert generate.await_args_list[-1].kwargs["model"] == "gemini-3.8-flash"
+
+
+async def test_gemini_gives_up_when_both_daily_quotas_are_used_up(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("agents.gemini.asyncio.sleep", AsyncMock())
+    client, generate = _client(_response("{}"))
+    generate.side_effect = _daily_quota_error()
+
+    with pytest.raises(LLMError, match=r"gemini-3\.8-flash .*gemini-lite"):
+        await _classify(GeminiLLM(client, fallback_model="gemini-lite"))
+    assert generate.await_count == 2
