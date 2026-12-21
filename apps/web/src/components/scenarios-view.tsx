@@ -56,10 +56,15 @@ export function ScenariosView({
       : undefined;
   return (
     <div className="flex flex-col gap-8">
-      <section aria-label="Scenario comparison" className="flex flex-col gap-3">
-        <CaseTabs scenarios={payload.scenarios} selected={selected} onSelect={setSelected} />
-        <Comparison payload={payload} currency={currency} selected={selected} />
-      </section>
+      <div className="sticky top-0 z-20 -mx-2 -mb-4 flex justify-center px-2 py-2">
+        <CaseTabs
+          scenarios={payload.scenarios}
+          currency={currency}
+          selected={selected}
+          onSelect={setSelected}
+        />
+      </div>
+      <Comparison payload={payload} currency={currency} selected={selected} />
 
       {payload.commentary.length > 0 && (
         <section aria-label="Scenario commentary">
@@ -92,10 +97,9 @@ export function ScenariosView({
       </div>
 
       <section aria-label={`${shown.label} case`} className="flex flex-col gap-4">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-200 pt-6">
-          <h3 className="text-lg font-semibold">{shown.label} case in detail</h3>
-          <CaseTabs scenarios={payload.scenarios} selected={selected} onSelect={setSelected} />
-        </div>
+        <h3 className="border-t border-zinc-200 pt-6 text-lg font-semibold">
+          {shown.label} case in detail
+        </h3>
         {shown.name === "base" ? (
           <Muted>The base case is the approved 5-year forecast; change it in that tab.</Muted>
         ) : (
@@ -111,12 +115,15 @@ export function ScenariosView({
   );
 }
 
+/** Floats over the page, so the case can be switched while reading its detail. */
 function CaseTabs({
   scenarios,
+  currency,
   selected,
   onSelect,
 }: {
   scenarios: ScenarioCase[];
+  currency: string;
   selected: ScenarioName;
   onSelect: (name: ScenarioName) => void;
 }) {
@@ -124,23 +131,28 @@ function CaseTabs({
     <div
       role="tablist"
       aria-label="Case shown in detail"
-      className="inline-flex w-fit rounded-lg border border-zinc-200 bg-zinc-50 p-1 text-sm"
+      className="inline-flex gap-1 rounded-xl border border-zinc-200 bg-white/95 p-1 text-sm shadow-md backdrop-blur"
     >
-      {scenarios.map((s) => (
-        <button
-          key={s.name}
-          role="tab"
-          aria-selected={selected === s.name}
-          onClick={() => onSelect(s.name)}
-          className={`rounded-md px-4 py-1.5 font-medium transition-colors ${
-            selected === s.name
-              ? "bg-zinc-900 text-white shadow-sm"
-              : "text-zinc-600 hover:bg-white"
-          }`}
-        >
-          {s.label}
-        </button>
-      ))}
+      {scenarios.map((s) => {
+        const active = selected === s.name;
+        return (
+          <button
+            key={s.name}
+            role="tab"
+            aria-selected={active}
+            onClick={() => onSelect(s.name)}
+            className={`flex flex-col items-center rounded-lg px-4 py-1.5 leading-tight transition-colors ${
+              active ? "bg-zinc-900 text-white" : "text-zinc-700 hover:bg-zinc-100"
+            }`}
+          >
+            <span className="font-semibold">{s.label}</span>
+            <span className={`text-xs tabular-nums ${active ? "text-zinc-300" : "text-zinc-500"}`}>
+              Funding {currency}
+              {formatAmount(s.summary.peak_funding)}
+            </span>
+          </button>
+        );
+      })}
     </div>
   );
 }
