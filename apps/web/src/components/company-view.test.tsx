@@ -90,6 +90,21 @@ describe("CompanyView plans and documents", () => {
             extraction_version: null,
             extraction_outdated: true,
           },
+          {
+            id: "d3",
+            company_id: "c1",
+            filename: "hy.pdf",
+            size_bytes: 1,
+            status: "failed",
+            page_count: 9,
+            document_type: null,
+            error: "LLMError: gemini-3.8-flash failed after 6 attempts (HTTP 429 RESOURCE_EXHAUSTED)",
+            created_at: "2026-12-10T10:00:00Z",
+            processed_at: null,
+            archived_at: null,
+            extraction_version: null,
+            extraction_outdated: false,
+          },
         ]);
       if (path === "/companies/c1/plan-runs")
         return Promise.resolve([
@@ -130,5 +145,14 @@ describe("CompanyView plans and documents", () => {
     await vi.waitFor(() => expect(reprocess).toBeEnabled());
     fireEvent.click(reprocess);
     await vi.waitFor(() => expect(postJson).toHaveBeenCalledWith("/documents/d2/reprocess", {}));
+  });
+
+  it("lets a failed document be retried", async () => {
+    render(<CompanyView />);
+    const retry = await screen.findByRole("button", { name: "Retry hy.pdf" });
+    expect(screen.queryByRole("button", { name: "Retry ar.pdf" })).not.toBeInTheDocument();
+    await vi.waitFor(() => expect(retry).toBeEnabled());
+    fireEvent.click(retry);
+    await vi.waitFor(() => expect(postJson).toHaveBeenCalledWith("/documents/d3/reprocess", {}));
   });
 });

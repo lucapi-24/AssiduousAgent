@@ -243,6 +243,15 @@ export function CompanyView() {
                             </LinkButton>
                           </>
                         )}
+                        {d.status === "failed" && !d.archived_at && (
+                          <LinkButton
+                            onClick={() => void reprocess(d.id)}
+                            disabled={busy}
+                            label={`Retry ${d.filename}`}
+                          >
+                            Retry
+                          </LinkButton>
+                        )}
                         {!BUSY.has(d.status) && (
                           <LinkButton
                             onClick={() => void setArchived(`/documents/${d.id}`, !d.archived_at)}

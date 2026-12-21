@@ -61,6 +61,25 @@ def _retry_delay(exc: errors.APIError, attempt: int) -> float:
     return min(_INITIAL_DELAY_S * 2.0**attempt, _MAX_DELAY_S) * random.uniform(0.8, 1.2)  # noqa: S311
 
 
+def _daily_quota(exc: errors.APIError) -> str | None:
+    """The quota id when a 429 means the model's requests *per day* are used up.
+
+    Waiting a minute cannot help then, so the call fails at once with a clear reason.
+    """
+    if exc.code != _QUOTA_STATUS:
+        return None
+    body = exc.details if isinstance(exc.details, dict) else {}
+    error = body.get("error", body)
+    details = error.get("details", []) if isinstance(error, dict) else []
+    for detail in details if isinstance(details, list) else []:
+        violations = detail.get("violations", []) if isinstance(detail, dict) else []
+        for violation in violations if isinstance(violations, list) else []:
+            quota = violation.get("quotaId", "") if isinstance(violation, dict) else ""
+            if isinstance(quota, str) and "PerDay" in quota:
+                return quota
+    return None
+
+
 class GeminiLLM:
     def __init__(
         self,
@@ -119,6 +138,12 @@ class GeminiLLM:
             except errors.APIError as exc:
                 if exc.code not in _RETRY_STATUS:
                     raise
+                if (quota := _daily_quota(exc)) is not None:
+                    msg = (
+                        f"{model}: daily request quota used up ({quota}); it resets at "
+                        "midnight Pacific time. Retry the document then."
+                    )
+                    raise LLMError(msg) from exc
                 reason = f"HTTP {exc.code} {exc.status or ''}".strip()
                 delay = _retry_delay(exc, attempt)
                 busy = busy or exc.code != _QUOTA_STATUS

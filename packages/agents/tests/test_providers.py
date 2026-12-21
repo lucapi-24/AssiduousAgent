@@ -231,3 +231,42 @@ async def test_gemini_quota_errors_do_not_switch_model(monkeypatch: pytest.Monke
     )
 
     assert [c.kwargs["model"] for c in generate.await_args_list] == ["gemini-3.8-flash"] * 2
+
+
+async def test_gemini_fails_at_once_when_the_daily_quota_is_used_up(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sleep = AsyncMock()
+    monkeypatch.setattr("agents.gemini.asyncio.sleep", sleep)
+    quota = errors.ClientError(
+        429,
+        {
+            "error": {
+                "code": 429,
+                "status": "RESOURCE_EXHAUSTED",
+                "details": [
+                    {
+                        "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+                        "violations": [
+                            {"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"}
+                        ],
+                    },
+                    {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "20s"},
+                ],
+            }
+        },
+    )
+    client, generate = _client(_response("{}"))
+    generate.side_effect = quota
+
+    with pytest.raises(LLMError, match="daily request quota used up"):
+        await GeminiLLM(client).parse(
+            model="gemini-3.8-flash",
+            system="Classify.",
+            content=[TextPart("page")],
+            output_type=Answer,
+            max_tokens=500,
+            effort="low",
+        )
+    assert generate.await_count == 1
+    sleep.assert_not_awaited()
