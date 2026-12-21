@@ -55,4 +55,7 @@ class StructuredLLM(Protocol):
         output_type: type[T],
         max_tokens: int,
         effort: Effort,
-    ) -> LLMResult[T]: ...
+        allow_fallback: bool = True,
+    ) -> LLMResult[T]:
+        """``allow_fallback=False``: only ``model`` may answer, never a weaker stand-in."""
+        ...

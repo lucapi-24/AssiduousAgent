@@ -123,9 +123,10 @@ class GeminiLLM:
             self._limiters[model] = RateLimiter(self._rpm, name=model)
         return self._limiters[model]
 
-    def _model_for(self, model: str, attempt: int, busy: bool) -> str:
-        if busy and self._fallback and self._fallback != model and attempt % 2 == 1:
-            return self._fallback
+    @staticmethod
+    def _model_for(model: str, fallback: str | None, attempt: int, busy: bool) -> str:
+        if busy and fallback and fallback != model and attempt % 2 == 1:
+            return fallback
         return model
 
     def _is_spent(self, model: str) -> bool:
@@ -135,26 +136,30 @@ class GeminiLLM:
             spent = None
         return spent is not None
 
-    def _available(self, requested: str, attempt: int, busy: bool) -> str:
+    def _available(self, requested: str, fallback: str | None, attempt: int, busy: bool) -> str:
         """The model for this attempt, skipping one whose daily quota is used up."""
-        model = self._model_for(requested, attempt, busy)
+        model = self._model_for(requested, fallback, attempt, busy)
         if not self._is_spent(model):
             return model
-        other = self._fallback if model == requested else requested
+        other = fallback if model == requested else requested
         if other and other != model and not self._is_spent(other):
             return other
-        spent = ", ".join(f"{m} ({q})" for m, (_, q) in self._spent.items())
+        candidates = {requested, fallback} - {None}
+        spent = ", ".join(f"{m} ({q})" for m, (_, q) in self._spent.items() if m in candidates)
         msg = (
             f"Daily Gemini request quota used up for {spent}; it resets at midnight "
             "Pacific time. Retry the document then."
         )
         raise LLMError(msg)
 
-    async def _generate(self, requested: str, contents: Any, config: Any) -> tuple[Any, str]:
+    async def _generate(
+        self, requested: str, contents: Any, config: Any, allow_fallback: bool = True
+    ) -> tuple[Any, str]:
+        fallback = self._fallback if allow_fallback else None
         busy = False  # capacity problem (503/timeout) seen: alternate with the fallback model
         model = requested
         for attempt in range(self._attempts):
-            model = self._available(requested, attempt, busy)
+            model = self._available(requested, fallback, attempt, busy)
             if (limiter := self._limiter(model)) is not None:
                 await limiter.acquire()
             started = time.monotonic()
@@ -175,7 +180,9 @@ class GeminiLLM:
                     if attempt == self._attempts - 1:
                         msg = f"{model} failed after {self._attempts} attempts ({quota})"
                         raise LLMError(msg) from exc
-                    next_model = self._available(requested, attempt, busy)  # raises if none
+                    next_model = self._available(
+                        requested, fallback, attempt, busy
+                    )  # raises if none
                     logger.warning(
                         "%s: daily quota used up (%s), using %s until it resets",
                         model,
@@ -191,7 +198,7 @@ class GeminiLLM:
                 busy = True
             else:
                 return response, model
-            if busy and self._model_for(requested, attempt + 1, busy) != model:
+            if busy and self._model_for(requested, fallback, attempt + 1, busy) != model:
                 delay = 1.0  # a different model has its own capacity: no need to wait
             if attempt == self._attempts - 1:
                 msg = f"{model} failed after {self._attempts} attempts ({reason})"
@@ -202,7 +209,7 @@ class GeminiLLM:
                 reason,
                 attempt + 1,
                 self._attempts - 1,
-                self._model_for(requested, attempt + 1, busy),
+                self._model_for(requested, fallback, attempt + 1, busy),
                 delay,
             )
             await asyncio.sleep(delay)
@@ -217,6 +224,7 @@ class GeminiLLM:
         output_type: type[T],
         max_tokens: int,
         effort: Effort,
+        allow_fallback: bool = True,
     ) -> LLMResult[T]:
         config = types.GenerateContentConfig(
             system_instruction=system,
@@ -227,7 +235,7 @@ class GeminiLLM:
         )
         contents: Any = [types.Content(role="user", parts=[_to_part(p) for p in content])]
         started = time.monotonic()
-        response, model = await self._generate(model, contents, config)
+        response, model = await self._generate(model, contents, config, allow_fallback)
         elapsed = time.monotonic() - started
         candidate = response.candidates[0] if response.candidates else None
         if candidate is None:

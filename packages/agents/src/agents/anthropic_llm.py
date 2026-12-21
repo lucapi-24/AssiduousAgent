@@ -48,9 +48,10 @@ class AnthropicLLM:
         output_type: type[T],
         max_tokens: int,
         effort: Effort,
+        allow_fallback: bool = True,
     ) -> LLMResult[T]:
         extra: dict[str, Any] = {}
-        if model in _FALLBACK_MODELS:
+        if allow_fallback and model in _FALLBACK_MODELS:
             extra = {"betas": [_FALLBACK_BETA], "fallbacks": "default"}
         # Plain dicts match the SDK's TypedDicts at runtime; mypy cannot narrow the union.
         messages: Any = [{"role": "user", "content": [_to_block(p) for p in content]}]

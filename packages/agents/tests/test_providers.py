@@ -320,3 +320,30 @@ async def test_gemini_gives_up_when_both_daily_quotas_are_used_up(
     with pytest.raises(LLMError, match=r"gemini-3\.8-flash .*gemini-lite"):
         await _classify(GeminiLLM(client, fallback_model="gemini-lite"))
     assert generate.await_count == 2
+
+
+async def test_gemini_keeps_to_the_requested_model_when_fallback_is_not_allowed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("agents.gemini.asyncio.sleep", AsyncMock())
+    busy = errors.ServerError(503, {"error": {"code": 503, "status": "UNAVAILABLE"}})
+    answer = '{"company": "Senus PLC", "pages": 31}'
+    client, generate = _client(_response("{}"))
+    generate.side_effect = [busy, busy, _response(answer), _daily_quota_error()]
+    llm = GeminiLLM(client, fallback_model="gemini-lite")
+
+    async def extract() -> Any:
+        return await llm.parse(
+            model="gemini-3.8-flash",
+            system="Extract.",
+            content=[TextPart("page")],
+            output_type=Answer,
+            max_tokens=500,
+            effort="low",
+            allow_fallback=False,
+        )
+
+    assert (await extract()).usage.model == "gemini-3.8-flash"
+    with pytest.raises(LLMError, match="Daily Gemini request quota used up"):
+        await extract()
+    assert {c.kwargs["model"] for c in generate.await_args_list} == {"gemini-3.8-flash"}

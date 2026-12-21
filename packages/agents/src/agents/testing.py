@@ -14,6 +14,7 @@ class Call:
     model: str
     output_type: type[BaseModel]
     content: list[ContentPart]
+    allow_fallback: bool = True
 
 
 @dataclass
@@ -37,8 +38,9 @@ class FakeLLM:
         output_type: type[T],
         max_tokens: int,
         effort: Effort,
+        allow_fallback: bool = True,
     ) -> LLMResult[T]:
-        self.calls.append(Call(model, output_type, content))
+        self.calls.append(Call(model, output_type, content, allow_fallback))
         queued: list[Any] = self.responses[output_type]
         if not queued:
             msg = f"No scripted response for {output_type.__name__}"

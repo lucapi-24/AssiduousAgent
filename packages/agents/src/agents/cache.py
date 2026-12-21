@@ -64,6 +64,7 @@ class CachedLLM:
         output_type: type[T],
         max_tokens: int,
         effort: Effort,
+        allow_fallback: bool = True,
     ) -> LLMResult[T]:
         key = request_key(
             model=model,
@@ -88,8 +89,11 @@ class CachedLLM:
             output_type=output_type,
             max_tokens=max_tokens,
             effort=effort,
+            allow_fallback=allow_fallback,
         )
         self.misses += 1
+        if result.usage.model != model:
+            return result  # a stand-in answered: do not keep it as the requested model's answer
         payload = {"output": result.output.model_dump(mode="json"), "usage": asdict(result.usage)}
         await asyncio.to_thread(_write, path, payload)
         return result

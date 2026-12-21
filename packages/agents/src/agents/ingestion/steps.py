@@ -139,6 +139,9 @@ async def extract(
                 output_type=ExtractionResult,
                 max_tokens=config.extract_max_tokens,
                 effort=config.extract_effort,
+                # Figures from a weaker stand-in model came out with flipped signs and
+                # swapped rows: a document waits for the extraction model instead.
+                allow_fallback=False,
             )
         done += 1
         await on_batch(
