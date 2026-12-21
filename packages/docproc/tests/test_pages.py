@@ -3,7 +3,16 @@ from decimal import Decimal
 
 import pytest
 
-from docproc import Scale, add_ocr_alternatives, extract_pages, find_amount, render_page_png
+from docproc import (
+    Scale,
+    add_ocr_alternatives,
+    extract_pages,
+    find_amount,
+    highlighted_page,
+    locate_quote,
+    page_words,
+    render_page_png,
+)
 
 
 def test_text_pdf_uses_text_layer(senus_agm: bytes) -> None:
@@ -46,3 +55,28 @@ def test_render_page_png(senus_agm: bytes) -> None:
 def test_ocr_alternatives_skip_pages_not_requested(scanned_pnl: bytes) -> None:
     (page,) = extract_pages(scanned_pnl, ocr=False)
     assert add_ocr_alternatives(scanned_pnl, [page], [1]) == [page]  # not OCR'd: nothing to add
+
+
+def test_quote_is_located_on_a_text_page(senus_agm: bytes) -> None:
+    words = page_words(senus_agm, 1)
+    line = next(w.line for w in words if w.text == "AGM")
+    quote = " ".join(w.text for w in words if w.line == line)
+    marked = locate_quote(words, quote)
+    assert {w.line for w in marked} >= {line}
+    assert all(w.bottom is not None and w.bottom > w.top for w in marked)
+    png, found = highlighted_page(senus_agm, 1, quote)
+    assert found
+    assert png.startswith(b"\x89PNG")
+
+
+def test_unknown_quote_marks_nothing(senus_agm: bytes) -> None:
+    assert locate_quote(page_words(senus_agm, 1), "zebra quokka 123456789") == []
+    _, found = highlighted_page(senus_agm, 1, "")
+    assert not found
+
+
+@pytest.mark.skipif(shutil.which("tesseract") is None, reason="tesseract not installed")
+def test_quote_is_located_on_a_scanned_page(scanned_pnl: bytes) -> None:
+    words = page_words(scanned_pnl, 1)
+    marked = locate_quote(words, "Turnover 998,002 652,112")
+    assert any(w.text.replace(",", "").startswith("998002") for w in marked)

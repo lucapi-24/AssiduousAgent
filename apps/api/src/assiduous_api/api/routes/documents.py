@@ -5,7 +5,17 @@ from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    HTTPException,
+    Path,
+    Query,
+    Response,
+    UploadFile,
+    status,
+)
 from pydantic import BaseModel
 from sqlalchemy import select
 
@@ -21,7 +31,7 @@ from assiduous_api.api.deps import (
 from assiduous_api.api.schemas import DocumentDetail, DocumentOut, EventOut, FactOut, ResolvedFact
 from assiduous_api.models import AgentEvent, Company, Document, DocumentStatus, ExtractedFact
 from assiduous_api.services.consolidation import consolidate
-from docproc import InvalidPdfError, inspect_pdf
+from docproc import InvalidPdfError, highlighted_page, inspect_pdf
 
 router = APIRouter(tags=["documents"])
 
@@ -102,6 +112,66 @@ async def list_documents(company: CompanyDep, session: SessionDep) -> list[Docum
 @router.get("/documents/{document_id}")
 async def document_detail(document: DocumentDep) -> DocumentDetail:
     return DocumentDetail.model_validate(document)
+
+
+_PDF = "application/pdf"
+_PNG = "image/png"
+# Private: the browser may reuse a page image while the reviewer clicks between sources.
+_PRIVATE_CACHE = "private, max-age=300"
+
+
+def _ascii_filename(name: str) -> str:
+    safe = "".join(
+        ch if ch.isascii() and ch.isprintable() and ch not in '"\\' else "_" for ch in name
+    )
+    return safe or "document.pdf"
+
+
+@router.get(
+    "/documents/{document_id}/file",
+    response_class=Response,
+    responses={200: {"content": {_PDF: {}}, "description": "The uploaded PDF"}},
+)
+async def document_file(document: DocumentDep, storage: StorageDep) -> Response:
+    """The original PDF, shown inline so a citation can open it at its page (``#page=N``)."""
+    data = await asyncio.to_thread(storage.read, document.storage_key)
+    return Response(
+        content=data,
+        media_type=_PDF,
+        headers={
+            "Content-Disposition": f'inline; filename="{_ascii_filename(document.filename)}"',
+            "Cache-Control": _PRIVATE_CACHE,
+        },
+    )
+
+
+@router.get(
+    "/documents/{document_id}/pages/{page}/preview",
+    response_class=Response,
+    responses={
+        200: {"content": {_PNG: {}}, "description": "The page with the quoted row marked"},
+        404: {"description": "No such page"},
+    },
+)
+async def page_preview(
+    document: DocumentDep,
+    storage: StorageDep,
+    page: Annotated[int, Path(ge=1)],
+    quote: Annotated[str, Query(max_length=2000)] = "",
+) -> Response:
+    """One page as an image, with the row a cited figure was read from marked in yellow.
+
+    Scanned pages are OCR'd on the fly to find the row, which takes a second or two.
+    """
+    if document.page_count is None or page > document.page_count:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Page not found")
+    data = await asyncio.to_thread(storage.read, document.storage_key)
+    png, found = await asyncio.to_thread(highlighted_page, data, page, quote)
+    return Response(
+        content=png,
+        media_type=_PNG,
+        headers={"Cache-Control": _PRIVATE_CACHE, "X-Quote-Found": "true" if found else "false"},
+    )
 
 
 @router.get("/documents/{document_id}/facts")

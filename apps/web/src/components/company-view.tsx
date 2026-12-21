@@ -20,6 +20,7 @@ import { EventsFeed, StageEvents } from "./events-feed";
 import { ForecastSummary } from "./forecast-view";
 import { DownloadIcon } from "./icons";
 import { PipelineSteps } from "./pipeline-steps";
+import { documentFileUrl } from "./source-viewer";
 import { Badge, Button, Card, ErrorText, Muted, StatusBadge } from "./ui";
 import { usePoll } from "./use-poll";
 
@@ -224,6 +225,15 @@ export function CompanyView() {
                       <span className="flex shrink-0 items-center gap-2 text-xs text-zinc-600">
                         {d.document_type?.replace(/_/g, " ")}
                         {d.page_count !== null && ` · ${d.page_count} pages`}
+                        <a
+                          href={documentFileUrl(d.id)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-semibold text-brand hover:underline"
+                          aria-label={`Open ${d.filename}`}
+                        >
+                          PDF
+                        </a>
                         {d.archived_at ? (
                           <Badge>set aside</Badge>
                         ) : (

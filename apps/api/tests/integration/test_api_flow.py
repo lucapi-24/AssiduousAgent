@@ -97,6 +97,43 @@ async def test_upload_validates_dedupes_and_enqueues(
     assert again.status_code == 409
 
 
+async def test_original_pdf_and_page_preview_with_the_quote_marked(
+    client: httpx.AsyncClient, sessionmaker: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    user = await make_user(sessionmaker)
+    headers = auth(user, settings)
+    company_id = (await client.post("/companies", json=COMPANY, headers=headers)).json()["id"]
+    pdf = (FIXTURES / "senus_agm_2026.pdf").read_bytes()
+    document_id = (
+        await client.post(
+            f"/companies/{company_id}/documents",
+            files={"file": ("Sénus AGM.pdf", pdf, "application/pdf")},
+            headers=headers,
+        )
+    ).json()["id"]
+
+    original = await client.get(f"/documents/{document_id}/file", headers=headers)
+    assert original.status_code == 200
+    assert original.content == pdf
+    assert original.headers["content-type"] == "application/pdf"
+    assert original.headers["content-disposition"] == 'inline; filename="S_nus AGM.pdf"'
+
+    preview = await client.get(
+        f"/documents/{document_id}/pages/1/preview",
+        params={"quote": "AGM Statement"},
+        headers=headers,
+    )
+    assert preview.status_code == 200
+    assert preview.content.startswith(b"\x89PNG")
+    assert preview.headers["x-quote-found"] == "true"
+
+    missing = await client.get(f"/documents/{document_id}/pages/9/preview", headers=headers)
+    assert missing.status_code == 404
+
+    stranger = auth(await make_user(sessionmaker), settings)
+    assert (await client.get(f"/documents/{document_id}/file", headers=stranger)).status_code == 404
+
+
 def _scanned_script() -> FakeLLM:
     classification = DocumentClassification(
         document_type=DocumentType.ANNUAL_REPORT,

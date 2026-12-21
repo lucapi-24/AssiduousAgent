@@ -49,6 +49,7 @@ class Word:
     x1: float
     top: float
     line: int  # words on the same printed line share it, numbered top to bottom
+    bottom: float | None = None  # lower edge, to draw a box around the word
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,6 +131,7 @@ def _ocr_with_words(
                     left + width,
                     raw["top"][i] * to_points,
                     number,
+                    (raw["top"][i] + raw["height"][i]) * to_points,
                 )
             )
     return "\n".join(out).strip(), tuple(words)
@@ -141,7 +143,7 @@ def _text_layer_words(page: Any) -> tuple[Word, ...]:
     for w in sorted(page.extract_words(), key=lambda w: (round(w["top"]), w["x0"])):
         if line_top is None or w["top"] - line_top > LINE_TOLERANCE:
             line, line_top = line + 1, w["top"]
-        words.append(Word(w["text"], w["x0"], w["x1"], w["top"], line))
+        words.append(Word(w["text"], w["x0"], w["x1"], w["top"], line, w["bottom"]))
     return tuple(sorted(words, key=lambda w: (w.line, w.x0)))
 
 
