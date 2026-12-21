@@ -62,9 +62,7 @@ export function HistoricalsView({
           <caption className="sr-only">Historical statements</caption>
           <thead>
             <tr className="border-b border-zinc-200">
-              <th className="py-2 text-left font-medium">
-                {payload.currency ?? ""}
-              </th>
+              <th className="py-2 text-left font-medium">{payload.currency ?? ""}</th>
               {years.map((y) => (
                 <th key={y.label} className="py-2 text-right font-medium">
                   {y.label}
@@ -92,31 +90,49 @@ export function HistoricalsView({
                     </th>
                   </tr>
                   {lines.map((line) => (
-                    <tr key={line} className="border-b border-zinc-100">
-                      <td className="py-1 pr-4">{humanise(line)}</td>
-                      {years.map((y) => {
-                        const value = cell(line, y.label);
-                        const isSelected = selected?.line === line && selected.year === y.label;
-                        return (
-                          <td key={y.label} className="py-1 text-right">
-                            <button
-                              onClick={() =>
-                                setSelected(isSelected ? null : { line, year: y.label })
-                              }
-                              aria-label={`${humanise(line)} ${y.label}`}
-                              className={`rounded px-1 hover:bg-zinc-100 ${isSelected ? "ring-1 ring-zinc-400" : ""}`}
-                            >
-                              {value ? formatAmount(value.amount) : "·"}
-                              {value && value.origin !== "reported" && (
-                                <span className="ml-1">
-                                  <Badge tone={ORIGIN_TONE[value.origin]}>{value.origin}</Badge>
-                                </span>
-                              )}
-                            </button>
+                    <Fragment key={line}>
+                      <tr className="border-b border-zinc-100">
+                        <td className="py-1 pr-4">{humanise(line)}</td>
+                        {years.map((y) => {
+                          const value = cell(line, y.label);
+                          const isSelected = selected?.line === line && selected.year === y.label;
+                          return (
+                            <td key={y.label} className="py-1 text-right">
+                              <button
+                                onClick={() =>
+                                  setSelected(isSelected ? null : { line, year: y.label })
+                                }
+                                aria-label={`${humanise(line)} ${y.label}`}
+                                className={`rounded px-1 hover:bg-zinc-100 ${isSelected ? "ring-1 ring-zinc-400" : ""}`}
+                              >
+                                {value ? formatAmount(value.amount) : "·"}
+                                {value && value.origin !== "reported" && (
+                                  <span className="ml-1">
+                                    <Badge tone={ORIGIN_TONE[value.origin]}>{value.origin}</Badge>
+                                  </span>
+                                )}
+                              </button>
+                            </td>
+                          );
+                        })}
+                      </tr>
+                      {selected?.line === line && (
+                        // Right under the row, so the figure and where it comes from stay together.
+                        <tr>
+                          <td colSpan={years.length + 1} className="py-2">
+                            <LineDetail
+                              key={`${selected.line}-${selected.year}`}
+                              line={selected.line}
+                              year={years.find((y) => y.label === selected.year)!}
+                              value={cell(selected.line, selected.year)}
+                              payload={payload}
+                              documents={documents}
+                              onOverride={onOverride}
+                            />
                           </td>
-                        );
-                      })}
-                    </tr>
+                        </tr>
+                      )}
+                    </Fragment>
                   ))}
                 </Fragment>
               );
@@ -124,18 +140,6 @@ export function HistoricalsView({
           </tbody>
         </table>
       </div>
-
-      {selected && (
-        <LineDetail
-          key={`${selected.line}-${selected.year}`}
-          line={selected.line}
-          year={years.find((y) => y.label === selected.year)!}
-          value={cell(selected.line, selected.year)}
-          payload={payload}
-          documents={documents}
-          onOverride={onOverride}
-        />
-      )}
 
       <KpiTable payload={payload} />
     </div>
@@ -186,10 +190,7 @@ function LineDetail({
     .filter((s) => s !== undefined);
 
   return (
-    <section
-      aria-label="Line detail"
-      className="rounded-lg border border-zinc-200 p-4"
-    >
+    <section aria-label="Line detail" className="rounded-lg border border-zinc-200 p-4">
       <h3 className="font-semibold">
         {humanise(line)} · {year.label}
       </h3>

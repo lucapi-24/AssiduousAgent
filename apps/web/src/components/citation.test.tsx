@@ -16,6 +16,10 @@ describe("CitationItem", () => {
         <CitationItem citation={citation} documents={{ d1: "ar.pdf" }} />
       </ul>,
     );
+    expect(screen.getByRole("link", { name: "Open ar.pdf" })).toHaveAttribute(
+      "href",
+      "/api/backend/documents/d1/file#page=17",
+    );
     fireEvent.click(screen.getByRole("button", { name: "View source in ar.pdf, page 17" }));
 
     const dialog = screen.getByRole("dialog", { name: "Source: ar.pdf, page 17" });
