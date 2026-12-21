@@ -24,6 +24,19 @@ logger = logging.getLogger(__name__)
 PRIMARY_STATEMENTS = frozenset(
     {Statement.INCOME_STATEMENT, Statement.BALANCE_SHEET, Statement.CASH_FLOW}
 )
+# Keys a balance sheet note may carry: the parts of liabilities that a balance sheet printing
+# only "creditors due within / after one year" leaves out. Anything else in a note is "other".
+NOTE_KEYS = frozenset(
+    {
+        CanonicalKey.TRADE_PAYABLES,
+        CanonicalKey.OTHER_PAYABLES,
+        CanonicalKey.BORROWINGS_CURRENT,
+        CanonicalKey.BORROWINGS_NON_CURRENT,
+        CanonicalKey.LEASE_LIABILITIES,
+        CanonicalKey.DEFERRED_INCOME,
+        CanonicalKey.DEFERRED_CONSIDERATION,
+    }
+)
 KPI_KEYS = frozenset(
     {
         CanonicalKey.CUSTOMER_COUNT,
@@ -117,7 +130,8 @@ def column_period(
 ) -> ColumnPeriod:
     """The column's date: a full date in the heading wins, then the model's date if its year
     agrees with the heading, then the heading's year on the model's (or document's) day."""
-    months = 0 if statement is Statement.BALANCE_SHEET else model_months
+    at_a_date = statement in {Statement.BALANCE_SHEET, Statement.BALANCE_SHEET_NOTE}
+    months = 0 if at_a_date else model_months
     printed = _header_date(header)
     if printed is not None:
         return ColumnPeriod(printed, months)
@@ -150,6 +164,8 @@ def table_facts(
         for c in table.columns
     ]
     primary = table.statement in PRIMARY_STATEMENTS
+    note = table.statement is Statement.BALANCE_SHEET_NOTE
+    line_items = primary or note
     facts: list[tuple[ExtractedFact, Cell]] = []
     for r, row in enumerate(table.rows):
         if len(row.values) != len(periods):
@@ -161,15 +177,17 @@ def table_facts(
                 len(periods),
             )
         key = row.canonical_key
-        if not primary and key not in KPI_KEYS:
+        if note and key not in NOTE_KEYS:
+            key = CanonicalKey.OTHER  # e.g. maturity analyses, which repeat the same debt
+        elif not line_items and key not in KPI_KEYS:
             key = CanonicalKey.OTHER  # breakdowns in the notes never stand in for totals
         printed_row = " ".join(v if v is not None else "-" for v in row.values)
         for c, (value, period) in enumerate(zip(row.values, periods, strict=False)):
             if value is None or not value.strip() or value.strip() in {"-", "\u2013", "\u2014"}:
                 continue
             fact = ExtractedFact(
-                kind=FactKind.LINE_ITEM if primary else FactKind.KPI,
-                statement=table.statement if primary else Statement.NONE,
+                kind=FactKind.LINE_ITEM if line_items else FactKind.KPI,
+                statement=table.statement if line_items else Statement.NONE,
                 canonical_key=key,
                 label=row.label,
                 period_end=period.period_end.isoformat() if period.period_end else None,

@@ -8,6 +8,7 @@ from agents.ingestion.evaluation import (
     Candidate,
     GoldValue,
     Outcome,
+    candidates_from_report,
     evaluate,
     evaluate_files,
     load_gold,
@@ -47,6 +48,28 @@ def test_gold_sets_tie(path: Path) -> None:
                 ],
             ),
             (
+                27,
+                "Amounts falling due within one year",
+                [
+                    (27, "Amounts owed to credit institutions"),
+                    (27, "Net obligations under finance leases and hire purchase contracts"),
+                    (27, "Trade creditors"),
+                    (27, "Taxation"),
+                    (27, "Directors' current accounts"),
+                    (27, "Deferred and contingent acquisition consideration"),
+                    (27, "Accruals"),
+                ],
+            ),
+            (
+                27,
+                "Amounts falling due after more than one year",
+                [
+                    (27, "Bank loan"),
+                    (27, "Finance leases and hire purchase contracts"),
+                    (27, "Accrued expenditure"),
+                ],
+            ),
+            (
                 13,
                 "Net assets/(liabilities)",
                 [
@@ -83,9 +106,11 @@ def test_gold_sets_tie(path: Path) -> None:
 
 
 def test_stored_gemini_extraction_scores_against_senus_gold() -> None:
-    result = evaluate_files(
-        GOLD / "senus_annual_report_fy2026.json", FIXTURES / "senus_annual_report_fy2026.json"
-    )
+    # The stored run (extraction v2) read the three statements; the creditors note on page 27
+    # joined the gold set with extraction v3.
+    gold = [g for g in load_gold(GOLD / "senus_annual_report_fy2026.json") if g.page != 27]
+    report = json.loads((FIXTURES / "senus_annual_report_fy2026.json").read_text("utf-8"))
+    result = evaluate(gold, candidates_from_report(report))
     assert result.summary()["accuracy"] == 1.0
     assert result.key_accuracy == 1.0
 

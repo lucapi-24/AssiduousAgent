@@ -54,6 +54,7 @@ _INPUT_LABELS = {
     "minimum_cash": "Minimum cash buffer",
     "funding_interest_rate": "Interest on debt funding",
     "equity_funding_share": "Share funded by equity",
+    "debt_repayment": "Debt repaid a year",
 }
 _ORIGIN_LABELS = {
     "driver": "Approved driver",

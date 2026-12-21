@@ -108,3 +108,41 @@ def test_breakdowns_never_stand_in_for_statement_totals() -> None:
         ("Corporate sales", CanonicalKey.OTHER, FactKind.KPI),
         ("Customers", CanonicalKey.CUSTOMER_COUNT, FactKind.KPI),
     }
+
+
+def test_balance_sheet_notes_keep_liability_keys_and_are_balances() -> None:
+    table = _table(
+        Statement.BALANCE_SHEET_NOTE,
+        [
+            TableRow(
+                label="Trade creditors",
+                canonical_key=CanonicalKey.TRADE_PAYABLES,
+                values=["100155", "55246"],
+            ),
+            TableRow(
+                label="Bank loan",
+                canonical_key=CanonicalKey.BORROWINGS_NON_CURRENT,
+                values=["71993", "83655"],
+            ),
+            TableRow(
+                label="Group operating loss",
+                canonical_key=CanonicalKey.OPERATING_PROFIT,
+                values=["1", "2"],
+            ),
+        ],
+    )
+    table = table.model_copy(update={"title": "17. Creditors"})
+
+    facts = [f for f, _ in table_facts(table, FY26)]
+
+    keys = {(f.label, f.canonical_key) for f in facts}
+    assert ("Trade creditors", CanonicalKey.TRADE_PAYABLES) in keys
+    assert ("Bank loan", CanonicalKey.BORROWINGS_NON_CURRENT) in keys
+    # Only liability parts survive a note; the rest can never stand in for a statement line.
+    assert ("Group operating loss", CanonicalKey.OTHER) in keys
+    assert all(
+        f.kind is FactKind.LINE_ITEM
+        and f.statement is Statement.BALANCE_SHEET_NOTE
+        and f.period_months == 0
+        for f in facts
+    )

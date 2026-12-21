@@ -287,3 +287,59 @@ def test_a_single_capex_line_is_split_by_the_balance_sheet_mix() -> None:
     investment = fy27[FLine.CAPEX] + fy27[FLine.CAPITALISED_DEVELOPMENT]
     # Intangibles are 300 of the 500 fixed assets.
     assert abs(fy27[FLine.CAPITALISED_DEVELOPMENT] - investment * D("0.6")) < D("1e-9")
+
+
+def _indebted_year() -> FiscalYear:
+    """The small company with 40 of its borrowings due within the year and 200 owed for an
+    acquisition (retained earnings lower by the same)."""
+    base = small_company_year()
+    figures = [
+        Figure(line, FY26, value.amount, f"{line}")
+        for line, value in base.lines.items()
+        if line not in {Line.RETAINED_EARNINGS, Line.TOTAL_LIABILITIES, Line.TOTAL_EQUITY}
+    ]
+    retained = base.value(Line.RETAINED_EARNINGS) - 240
+    figures += [
+        Figure(Line.BORROWINGS_CURRENT, FY26, D(40), "current"),
+        Figure(Line.DEFERRED_CONSIDERATION, FY26, D(200), "deferred"),
+        Figure(Line.RETAINED_EARNINGS, FY26, retained, "retained"),
+    ]
+    return build_historicals(figures, [FY26]).years[0]
+
+
+def test_existing_borrowings_are_repaid_by_their_current_instalment() -> None:
+    year = _indebted_year()
+    result, issues = forecast(year=year)
+    assert result.passed, [c for c in result.checks if not c.passed]
+    assert result.actual[FLine.BORROWINGS] == D(140)
+    # 40 a year (the part due within one year), spread over the budget months, until cleared.
+    cents = D("0.01")
+    assert [y[FLine.BORROWINGS].quantize(cents) for y in result.years] == [
+        D(100),
+        D(60),
+        D(20),
+        D(0),
+        D(0),
+    ]
+    assert [y[FLine.REPAYMENT_BORROWINGS].quantize(cents) for y in result.years] == [
+        D(-40),
+        D(-40),
+        D(-40),
+        D(-20),
+        D(0),
+    ]
+    assert abs(result.months[0][FLine.REPAYMENT_BORROWINGS] + D(40) / 12) < D("1e-20")
+    assert any("Borrowings due within one year" in i.message for i in issues)
+    # Deferred consideration is held, and the plan says what that assumes.
+    assert all(y[FLine.DEFERRED_CONSIDERATION] == D(200) for y in result.years)
+    assert any("Deferred acquisition consideration of 200" in i.message for i in result.issues)
+
+
+def test_debt_repayment_can_be_overridden() -> None:
+    year = _indebted_year()
+    overrides = {
+        (Input.DEBT_REPAYMENT, None): Override(D(140), "refinanced: bullet repayment", "a")
+    }
+    result, _ = forecast(year=year, overrides=overrides)
+    assert result.passed
+    assert result.years[0][FLine.BORROWINGS] == D(0)

@@ -47,6 +47,9 @@ class PageCategory(StrEnum):
     CASH_FLOW = "cash_flow"
     EQUITY_STATEMENT = "equity_statement"
     FINANCIAL_NOTES = "financial_notes"
+    # Notes that break down balance sheet lines: creditors / payables, borrowings and their
+    # maturity, leases, debtors / receivables, deferred consideration.
+    BALANCE_SHEET_NOTES = "balance_sheet_notes"
     KPI = "kpi"
     SEGMENT = "segment"
     GUIDANCE = "guidance"
@@ -61,6 +64,7 @@ NUMERIC_CATEGORIES = frozenset(
         PageCategory.INCOME_STATEMENT,
         PageCategory.BALANCE_SHEET,
         PageCategory.CASH_FLOW,
+        PageCategory.BALANCE_SHEET_NOTES,
         PageCategory.KPI,
         PageCategory.SEGMENT,
     }
@@ -93,6 +97,9 @@ class Statement(StrEnum):
     INCOME_STATEMENT = "income_statement"
     BALANCE_SHEET = "balance_sheet"
     CASH_FLOW = "cash_flow"
+    # A note that breaks a balance sheet line down (creditors, borrowings, debtors): its rows
+    # are the parts behind a lump such as "Creditors: amounts falling due within one year".
+    BALANCE_SHEET_NOTE = "balance_sheet_note"
     NONE = "none"
 
 
@@ -128,6 +135,9 @@ class CanonicalKey(StrEnum):
     BORROWINGS_NON_CURRENT = "borrowings_non_current"
     LEASE_LIABILITIES = "lease_liabilities"
     DEFERRED_INCOME = "deferred_income"
+    DEFERRED_CONSIDERATION = "deferred_consideration"
+    CURRENT_LIABILITIES = "current_liabilities"
+    NON_CURRENT_LIABILITIES = "non_current_liabilities"
     TOTAL_LIABILITIES = "total_liabilities"
     NET_ASSETS = "net_assets"
     SHARE_CAPITAL = "share_capital"
@@ -204,7 +214,8 @@ class StatementTable(BaseModel):
     page_number: int
     statement: Statement = Field(
         description="income_statement, balance_sheet or cash_flow for the primary statements; "
-        "none for KPI tables and breakdowns in the notes"
+        "balance_sheet_note for notes breaking down creditors, borrowings, leases or debtors; "
+        "none for KPI tables and other breakdowns in the notes"
     )
     title: str
     unit: str = Field(description="ISO currency code, '%', 'count' or 'ratio'")

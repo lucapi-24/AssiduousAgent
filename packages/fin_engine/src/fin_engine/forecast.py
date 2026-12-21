@@ -20,9 +20,11 @@ Mechanics of each period:
   opening balance (no circular reference);
 - tax is ``-tax_rate x profit before tax`` (a positive rate on a loss is a credit, as for R&D
   tax credits) and is settled in the period;
-- lines without a driver (inventories, other receivables and payables, borrowings, leases,
-  deferred income, share capital and reserves) are held at their closing value; other operating
-  income and exceptional items are not forecast;
+- existing borrowings are repaid by ``debt_repayment`` a year (by default the part due within
+  one year at the last year end, i.e. the same instalment every year) until they are cleared;
+- lines without a driver (inventories, other receivables and payables, leases, deferred income
+  and deferred acquisition consideration, share capital and reserves) are held at their closing
+  value; other operating income and exceptional items are not forecast;
 - when cash would fall below ``minimum_cash``, the shortfall is funded: ``equity_funding_share``
   of it is raised as new equity and the rest drawn on a debt facility, which later surpluses
   repay (equity is not bought back). Cash never goes negative silently: the peak of funding
@@ -93,6 +95,7 @@ class Input(StrEnum):
     MINIMUM_CASH = "minimum_cash"
     FUNDING_INTEREST_RATE = "funding_interest_rate"
     EQUITY_FUNDING_SHARE = "equity_funding_share"
+    DEBT_REPAYMENT = "debt_repayment"
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,6 +131,12 @@ INPUT_SPECS: dict[Input, InputSpec] = {
         "Share of each cash shortfall raised as new equity (100%) rather than debt (0%)",
         ZERO,
         ONE,
+    ),
+    Input.DEBT_REPAYMENT: InputSpec(
+        Unit.AMOUNT,
+        "Existing borrowings repaid each year, until they are cleared",
+        ZERO,
+        Decimal(10**12),
     ),
 }
 
@@ -200,6 +209,7 @@ class FLine(StrEnum):
     BORROWINGS = "borrowings"
     LEASE_LIABILITIES = "lease_liabilities"
     DEFERRED_INCOME = "deferred_income"
+    DEFERRED_CONSIDERATION = "deferred_consideration"
     OTHER_LIABILITIES = "other_liabilities"
     FUNDING_FACILITY = "funding_facility"  # debt drawn to cover shortfalls
     TOTAL_LIABILITIES = "total_liabilities"
@@ -218,6 +228,7 @@ class FLine(StrEnum):
     CAPEX = "capex"
     CAPITALISED_DEVELOPMENT = "capitalised_development"
     CASH_FROM_INVESTING = "cash_from_investing"
+    REPAYMENT_BORROWINGS = "repayment_borrowings"  # existing borrowings
     FUNDING_DRAWN = "funding_drawn"  # debt facility, net of repayments
     EQUITY_RAISED = "equity_raised"
     CASH_FROM_FINANCING = "cash_from_financing"
@@ -260,6 +271,7 @@ LIABILITIES = (
     FLine.BORROWINGS,
     FLine.LEASE_LIABILITIES,
     FLine.DEFERRED_INCOME,
+    FLine.DEFERRED_CONSIDERATION,
     FLine.OTHER_LIABILITIES,
     FLine.FUNDING_FACILITY,
 )
@@ -287,6 +299,7 @@ _CF = (
     FLine.CAPEX,
     FLine.CAPITALISED_DEVELOPMENT,
     FLine.CASH_FROM_INVESTING,
+    FLine.REPAYMENT_BORROWINGS,
     FLine.FUNDING_DRAWN,
     FLine.EQUITY_RAISED,
     FLine.CASH_FROM_FINANCING,
@@ -398,6 +411,13 @@ def _fallbacks(actual: FiscalYear, drivers: Mapping[DriverKey, Decimal]) -> dict
         Input.EQUITY_FUNDING_SHARE: _Fallback(
             DEFAULT_EQUITY_SHARE,
             "Policy: shortfalls are funded with new equity; set 0% to fund them with debt",
+            Severity.INFO,
+        ),
+        Input.DEBT_REPAYMENT: _Fallback(
+            actual.value(Line.BORROWINGS_CURRENT),
+            f"Borrowings due within one year at {actual.label} end, repaid every year"
+            if actual.value(Line.BORROWINGS_CURRENT)
+            else f"No borrowings due within one year at {actual.label} end: none repaid",
             Severity.INFO,
         ),
     }
@@ -562,6 +582,7 @@ class _Rates:
     minimum_cash: Decimal
     funding_rate: Decimal
     equity_share: Decimal
+    debt_repayment: Decimal  # a year
 
 
 def _rates(inputs: ForecastInputs, year: int) -> _Rates:
@@ -573,6 +594,7 @@ def _rates(inputs: ForecastInputs, year: int) -> _Rates:
         minimum_cash=inputs.at(Input.MINIMUM_CASH, year),
         funding_rate=inputs.at(Input.FUNDING_INTEREST_RATE, year),
         equity_share=inputs.at(Input.EQUITY_FUNDING_SHARE, year),
+        debt_repayment=inputs.at(Input.DEBT_REPAYMENT, year),
     )
 
 
@@ -625,8 +647,10 @@ def _step(opening: Mapping[FLine, Decimal], f: _Flows, r: _Rates) -> dict[FLine,
     # Cash flow and funding.
     cfo = net_income + da + change_receivables + change_payables
     cfi = -(f.capex + f.capitalised_development)
+    repaid = min(v[FLine.BORROWINGS], r.debt_repayment * f.fraction)
+    v[FLine.BORROWINGS] -= repaid
     opening_cash = v[FLine.CASH]
-    before_funding = opening_cash + cfo + cfi
+    before_funding = opening_cash + cfo + cfi - repaid
     facility = v[FLine.FUNDING_FACILITY]
     if before_funding < r.minimum_cash:
         shortfall = r.minimum_cash - before_funding
@@ -635,10 +659,10 @@ def _step(opening: Mapping[FLine, Decimal], f: _Flows, r: _Rates) -> dict[FLine,
     else:
         equity = ZERO
         drawn = -min(facility, before_funding - r.minimum_cash)  # repay debt from the surplus
-    financing = drawn + equity
+    financing = drawn + equity - repaid
     v[FLine.FUNDING_FACILITY] = facility + drawn
     v[FLine.NEW_EQUITY] += equity
-    v[FLine.CASH] = before_funding + financing
+    v[FLine.CASH] = before_funding + drawn + equity  # repayment is already out
     v[FLine.RETAINED_EARNINGS] += net_income
     v.update(
         {
@@ -650,6 +674,7 @@ def _step(opening: Mapping[FLine, Decimal], f: _Flows, r: _Rates) -> dict[FLine,
             FLine.CAPEX: -f.capex,
             FLine.CAPITALISED_DEVELOPMENT: -f.capitalised_development,
             FLine.CASH_FROM_INVESTING: cfi,
+            FLine.REPAYMENT_BORROWINGS: -repaid,
             FLine.FUNDING_DRAWN: drawn,
             FLine.EQUITY_RAISED: equity,
             FLine.CASH_FROM_FINANCING: financing,
@@ -719,6 +744,7 @@ def actual_period(year: FiscalYear) -> ForecastPeriod:
         FLine.BORROWINGS: g(Line.BORROWINGS_CURRENT) + g(Line.BORROWINGS_NON_CURRENT),
         FLine.LEASE_LIABILITIES: g(Line.LEASE_LIABILITIES),
         FLine.DEFERRED_INCOME: g(Line.DEFERRED_INCOME),
+        FLine.DEFERRED_CONSIDERATION: g(Line.DEFERRED_CONSIDERATION),
         FLine.OTHER_LIABILITIES: g(Line.OTHER_LIABILITIES),
         FLine.FUNDING_FACILITY: ZERO,
         FLine.NEW_EQUITY: ZERO,
@@ -732,6 +758,7 @@ def actual_period(year: FiscalYear) -> ForecastPeriod:
         FLine.CAPEX: Line.CAPEX,
         FLine.CAPITALISED_DEVELOPMENT: Line.CAPITALISED_DEVELOPMENT,
         FLine.CASH_FROM_INVESTING: Line.CASH_FROM_INVESTING,
+        FLine.REPAYMENT_BORROWINGS: Line.REPAYMENT_BORROWINGS,
         FLine.CASH_FROM_FINANCING: Line.CASH_FROM_FINANCING,
         FLine.NET_CHANGE_IN_CASH: Line.NET_CHANGE_IN_CASH,
         FLine.OPENING_CASH: Line.OPENING_CASH,
@@ -903,6 +930,16 @@ def build_forecast(
         )
 
     checks = _checks(actual, years, months, tolerance)
+    deferred = actual[FLine.DEFERRED_CONSIDERATION]
+    if deferred:
+        opening_issues.append(
+            Issue(
+                Severity.WARNING,
+                f"Deferred acquisition consideration of {show(deferred)} is held on the balance "
+                "sheet and never paid in cash: right if it is settled in shares; if it is paid "
+                "in cash, add the payments to the funding need",
+            )
+        )
     issues = [
         *opening_issues,
         *(

@@ -17,9 +17,10 @@ You see the first pages only. {UNTRUSTED}"""
 
 TRIAGE = f"""You label the pages of a company document so that only useful pages are read in \
 detail. For every page listed, return its page number and every category that applies. \
-Mark parent_company_only when a statement is the parent company's own (e.g. "Company balance \
-sheet") rather than the consolidated group. Use "other" for pages with nothing useful \
-(cover, contents, auditor boilerplate, legal notices). {UNTRUSTED}"""
+Use "balance_sheet_notes" for notes that break down creditors / payables, borrowings, leases \
+or deferred consideration. Mark parent_company_only when a statement is the parent company's \
+own (e.g. "Company balance sheet") rather than the consolidated group. Use "other" for pages \
+with nothing useful (cover, contents, auditor boilerplate, legal notices). {UNTRUSTED}"""
 
 EXTRACT = f"""You extract financial data from pages of a company document, for a financial model.
 
@@ -38,6 +39,16 @@ null for a blank cell or a dash. Never move a number to another column and never
 - canonical_key: the closest key for the row; "other" if none fits. Rows of a primary \
 statement keep their own key; set statement to "none" for KPI tables and breakdowns in the \
 notes (revenue by segment, product or geography), so totals are never counted twice.
+- Liabilities: a balance sheet row "Creditors: amounts falling due within one year" (or \
+"Total current liabilities") is current_liabilities, "after more than one year" (or "Total \
+non-current liabilities") is non_current_liabilities; never trade_payables or other_payables. \
+Copy the notes that break those down with statement "balance_sheet_note", one table per \
+section: trade creditors / trade payables → trade_payables; bank loans, overdrafts and amounts \
+owed to credit institutions → borrowings_current within one year, borrowings_non_current after \
+one year; finance leases and hire purchase → lease_liabilities; deferred or contingent \
+acquisition consideration → deferred_consideration; deferred income → deferred_income; taxes, \
+social security, accruals, directors' accounts and anything else → other_payables. Maturity \
+analyses ("repayable between one and two years") repeat the same debt: key them "other".
 - Use the consolidated group tables. Skip parent-company-only statements.
 - scale: how the numbers are printed (e.g. a "£'000" column is thousands); unit: ISO \
 currency code, "%", "count" or "ratio".

@@ -79,7 +79,12 @@ class Line(StrEnum):
     BORROWINGS_NON_CURRENT = "borrowings_non_current"
     LEASE_LIABILITIES = "lease_liabilities"
     DEFERRED_INCOME = "deferred_income"
+    DEFERRED_CONSIDERATION = "deferred_consideration"  # owed for an acquisition
     OTHER_LIABILITIES = "other_liabilities"  # plug
+    # As printed when the balance sheet shows only "creditors due within / after one year":
+    # reported for reference, never added to the breakdown above (the notes give that).
+    CURRENT_LIABILITIES = "current_liabilities"
+    NON_CURRENT_LIABILITIES = "non_current_liabilities"
     TOTAL_LIABILITIES = "total_liabilities"
     SHARE_CAPITAL = "share_capital"
     SHARE_PREMIUM = "share_premium"
@@ -161,7 +166,10 @@ LINE_SPECS: dict[Line, LineSpec] = {
     L.BORROWINGS_NON_CURRENT: LineSpec(_B, Sign.POSITIVE, aggregate=True),
     L.LEASE_LIABILITIES: LineSpec(_B, Sign.POSITIVE, aggregate=True),
     L.DEFERRED_INCOME: LineSpec(_B, Sign.POSITIVE),
+    L.DEFERRED_CONSIDERATION: LineSpec(_B, Sign.POSITIVE, aggregate=True),
     L.OTHER_LIABILITIES: LineSpec(_B, Sign.AS_REPORTED),
+    L.CURRENT_LIABILITIES: LineSpec(_B, Sign.POSITIVE),
+    L.NON_CURRENT_LIABILITIES: LineSpec(_B, Sign.POSITIVE),
     L.TOTAL_LIABILITIES: LineSpec(_B, Sign.POSITIVE),
     L.SHARE_CAPITAL: LineSpec(_B, Sign.AS_REPORTED),
     L.SHARE_PREMIUM: LineSpec(_B, Sign.AS_REPORTED),
@@ -302,6 +310,7 @@ IDENTITIES: tuple[Identity, ...] = (
             L.BORROWINGS_NON_CURRENT,
             L.LEASE_LIABILITIES,
             L.DEFERRED_INCOME,
+            L.DEFERRED_CONSIDERATION,
         ),
         plug=L.OTHER_LIABILITIES,
     ),

@@ -105,6 +105,9 @@ LINE_MAP: dict[tuple[Statement, CanonicalKey], Line] = {
     (_B, K.BORROWINGS_NON_CURRENT): Line.BORROWINGS_NON_CURRENT,
     (_B, K.LEASE_LIABILITIES): Line.LEASE_LIABILITIES,
     (_B, K.DEFERRED_INCOME): Line.DEFERRED_INCOME,
+    (_B, K.DEFERRED_CONSIDERATION): Line.DEFERRED_CONSIDERATION,
+    (_B, K.CURRENT_LIABILITIES): Line.CURRENT_LIABILITIES,
+    (_B, K.NON_CURRENT_LIABILITIES): Line.NON_CURRENT_LIABILITIES,
     (_B, K.TOTAL_LIABILITIES): Line.TOTAL_LIABILITIES,
     (_B, K.NET_ASSETS): Line.TOTAL_EQUITY,  # net assets equal total equity by definition
     (_B, K.SHARE_CAPITAL): Line.SHARE_CAPITAL,
@@ -125,10 +128,26 @@ LINE_MAP: dict[tuple[Statement, CanonicalKey], Line] = {
     (_C, K.OPENING_CASH): Line.OPENING_CASH,
     (_C, K.CLOSING_CASH): Line.CLOSING_CASH,
 }
-_KPI_LINES = {K.CUSTOMER_COUNT: Line.CUSTOMER_COUNT, K.HEADCOUNT: Line.HEADCOUNT}
 # Where a line is normally printed: figures from there rank before the same key elsewhere
 # (e.g. D&A on the face of the P&L before the add-back in the cash flow statement).
 _HOME = {line: statement for (statement, _), line in LINE_MAP.items()}
+# Balance sheet notes break down the liabilities a balance sheet may print only as lumps.
+_N = Statement.BALANCE_SHEET_NOTE
+NOTE_LINES = frozenset(
+    {
+        Line.TRADE_PAYABLES,
+        Line.OTHER_PAYABLES,
+        Line.BORROWINGS_CURRENT,
+        Line.BORROWINGS_NON_CURRENT,
+        Line.LEASE_LIABILITIES,
+        Line.DEFERRED_INCOME,
+        Line.DEFERRED_CONSIDERATION,
+    }
+)
+LINE_MAP.update(
+    {(_N, key): line for (s, key), line in list(LINE_MAP.items()) if s is _B and line in NOTE_LINES}
+)
+_KPI_LINES = {K.CUSTOMER_COUNT: Line.CUSTOMER_COUNT, K.HEADCOUNT: Line.HEADCOUNT}
 _HOME[Line.DEPRECIATION_AMORTISATION] = Statement.INCOME_STATEMENT
 _FLOW_STATEMENTS = frozenset({Statement.INCOME_STATEMENT, Statement.CASH_FLOW})
 
@@ -197,10 +216,20 @@ def to_figures(records: Iterable[FactRecord]) -> list[Figure]:
     """
     records = list(records)
     shifted = _misdated_opening_cash(records)
+    # A balance sheet that prints its own breakdown of liabilities wins: a note on the same
+    # date in the same document would count the same payables twice (e.g. "trade and other
+    # payables" on the face, trade and other apart in the note).
+    itemised = {
+        (r.document_id, r.period_end)
+        for r in records
+        if r.fact.statement is Statement.BALANCE_SHEET and _line_for(r.fact) in NOTE_LINES
+    }
     figures = []
     for r in records:
         line = _line_for(r.fact)
         end = r.period_end
+        if r.fact.statement is _N and (r.document_id, end) in itemised:
+            continue
         if line is Line.OPENING_CASH and end is not None and r.document_id in shifted:
             end = _next_year(end)
         if line is None or end is None or r.amount is None or r.status not in USABLE_NUMBERS:

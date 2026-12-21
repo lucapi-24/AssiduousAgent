@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 # Version of the extraction (prompts, output schema, verification). Bump it when a change makes
 # documents processed earlier worth processing again; the app flags those documents.
 # 2: tables dated by column and checked by position.
-EXTRACTION_VERSION = "2"
+EXTRACTION_VERSION = "3"
 EventSink = Callable[[str, dict[str, Any]], Awaitable[None]]
 
 

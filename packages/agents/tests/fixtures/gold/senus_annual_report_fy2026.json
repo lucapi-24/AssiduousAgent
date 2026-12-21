@@ -224,6 +224,7 @@
     {
      "label": "Creditors: amounts falling due within one year",
      "keys": [
+      "current_liabilities",
       "other_payables",
       "trade_payables"
      ],
@@ -258,6 +259,7 @@
     {
      "label": "Creditors: amounts falling due after more than one year",
      "keys": [
+      "non_current_liabilities",
       "other_payables",
       "borrowings_non_current"
      ],
@@ -638,6 +640,228 @@
      "values": {
       "2026-06-30": "135222",
       "2025-06-30": "140135"
+     }
+    }
+   ]
+  },
+  {
+   "statement": "balance_sheet_note",
+   "page": 27,
+   "rows": [
+    {
+     "label": "Amounts owed to credit institutions",
+     "keys": [
+      "borrowings_current"
+     ],
+     "period_months": 0,
+     "values": {
+      "2026-06-30": "12456",
+      "2025-06-30": "10112"
+     }
+    },
+    {
+     "label": "Net obligations under finance leases and hire purchase contracts",
+     "keys": [
+      "lease_liabilities"
+     ],
+     "period_months": 0,
+     "values": {
+      "2026-06-30": "6132"
+     }
+    },
+    {
+     "label": "Trade creditors",
+     "keys": [
+      "trade_payables"
+     ],
+     "period_months": 0,
+     "values": {
+      "2026-06-30": "100155",
+      "2025-06-30": "55246"
+     }
+    },
+    {
+     "label": "Taxation",
+     "keys": [
+      "other_payables"
+     ],
+     "period_months": 0,
+     "values": {
+      "2026-06-30": "60083",
+      "2025-06-30": "28758"
+     }
+    },
+    {
+     "label": "Directors' current accounts",
+     "keys": [
+      "other_payables"
+     ],
+     "period_months": 0,
+     "values": {
+      "2025-06-30": "133013"
+     }
+    },
+    {
+     "label": "Deferred and contingent acquisition consideration",
+     "keys": [
+      "deferred_consideration"
+     ],
+     "period_months": 0,
+     "values": {
+      "2026-06-30": "1726362",
+      "2025-06-30": "4599"
+     }
+    },
+    {
+     "label": "Accruals",
+     "keys": [
+      "other_payables"
+     ],
+     "period_months": 0,
+     "values": {
+      "2026-06-30": "47939",
+      "2025-06-30": "12118"
+     }
+    },
+    {
+     "label": "Amounts falling due within one year",
+     "keys": [
+      "other",
+      "current_liabilities"
+     ],
+     "period_months": 0,
+     "values": {
+      "2026-06-30": "1953127",
+      "2025-06-30": "243846"
+     }
+    },
+    {
+     "label": "Bank loan",
+     "keys": [
+      "borrowings_non_current"
+     ],
+     "period_months": 0,
+     "values": {
+      "2026-06-30": "71993",
+      "2025-06-30": "83655"
+     }
+    },
+    {
+     "label": "Finance leases and hire purchase contracts",
+     "keys": [
+      "lease_liabilities"
+     ],
+     "period_months": 0,
+     "values": {
+      "2026-06-30": "18272"
+     }
+    },
+    {
+     "label": "Accrued expenditure",
+     "keys": [
+      "other_payables",
+      "deferred_consideration"
+     ],
+     "period_months": 0,
+     "values": {
+      "2026-06-30": "779924"
+     }
+    },
+    {
+     "label": "Amounts falling due after more than one year",
+     "keys": [
+      "other",
+      "non_current_liabilities"
+     ],
+     "period_months": 0,
+     "values": {
+      "2026-06-30": "870189",
+      "2025-06-30": "83655"
+     }
+    },
+    {
+     "label": "Repayable in one year or less, or on demand",
+     "keys": [
+      "other"
+     ],
+     "period_months": 0,
+     "values": {
+      "2026-06-30": "12456",
+      "2025-06-30": "10112"
+     }
+    },
+    {
+     "label": "Repayable between one and two years",
+     "keys": [
+      "other"
+     ],
+     "period_months": 0,
+     "values": {
+      "2026-06-30": "12456",
+      "2025-06-30": "10500"
+     }
+    },
+    {
+     "label": "Repayable between two and five years",
+     "keys": [
+      "other"
+     ],
+     "period_months": 0,
+     "values": {
+      "2026-06-30": "37368",
+      "2025-06-30": "34500"
+     }
+    },
+    {
+     "label": "Repayable in five years or more",
+     "keys": [
+      "other"
+     ],
+     "period_months": 0,
+     "values": {
+      "2026-06-30": "22169",
+      "2025-06-30": "38655"
+     }
+    },
+    {
+     "label": "Loans",
+     "keys": [
+      "other"
+     ],
+     "period_months": 0,
+     "values": {
+      "2026-06-30": "84449",
+      "2025-06-30": "93767"
+     }
+    },
+    {
+     "label": "Repayable within one year",
+     "keys": [
+      "other"
+     ],
+     "period_months": 0,
+     "values": {
+      "2026-06-30": "6132"
+     }
+    },
+    {
+     "label": "Repayable between one and five years",
+     "keys": [
+      "other"
+     ],
+     "period_months": 0,
+     "values": {
+      "2026-06-30": "18272"
+     }
+    },
+    {
+     "label": "Net obligations under finance leases and hire purchase contracts (total)",
+     "keys": [
+      "other"
+     ],
+     "period_months": 0,
+     "values": {
+      "2026-06-30": "24404"
      }
     }
    ]

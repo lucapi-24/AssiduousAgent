@@ -1,5 +1,6 @@
 """Golden test: historicals from the real Senus FY2026 annual report extraction (Gemini)."""
 
+import uuid
 from dataclasses import replace
 from datetime import date
 from decimal import Decimal
@@ -9,7 +10,7 @@ import pytest
 
 from agents.facts import FactRecord, annual_year_ends, load_report, to_figures
 from agents.historicals import NoAnnualFiguresError, build_stage, payload, stage_output
-from agents.ingestion.schemas import CanonicalKey
+from agents.ingestion.schemas import CanonicalKey, Statement
 from fin_engine import Line, Origin, Override, Severity
 
 REPORT = Path(__file__).parent / "fixtures" / "senus_annual_report_fy2026.json"
@@ -121,3 +122,89 @@ def test_opening_cash_dated_at_the_start_of_the_year_is_moved_to_its_column(
 def test_correctly_dated_opening_cash_is_left_alone(records: list[FactRecord]) -> None:
     opening = {f.period_end: f.amount for f in to_figures(records) if f.line is Line.OPENING_CASH}
     assert opening == {date(2025, 6, 30): Decimal(424639), date(2026, 6, 30): Decimal(140135)}
+
+
+def _as_lumps_and_note(records: list[FactRecord]) -> list[FactRecord]:
+    """The FY2026 report as extraction v3 reads it: the balance sheet's creditor rows as
+    current / non-current lumps, and note 17-18 (page 27) breaking them down."""
+    lumps = {
+        "Creditors: amounts falling due within one year": CanonicalKey.CURRENT_LIABILITIES,
+        "Creditors: amounts falling due after more than one year": (
+            CanonicalKey.NON_CURRENT_LIABILITIES
+        ),
+    }
+    out = [
+        replace(r, fact=r.fact.model_copy(update={"canonical_key": lumps[r.fact.label]}))
+        if r.fact.statement is Statement.BALANCE_SHEET and r.fact.label in lumps
+        else r
+        for r in records
+    ]
+    template = next(r for r in records if r.fact.statement is Statement.BALANCE_SHEET)
+    note = [
+        ("Amounts owed to credit institutions", CanonicalKey.BORROWINGS_CURRENT, 12456),
+        ("Net obligations under finance leases", CanonicalKey.LEASE_LIABILITIES, 6132),
+        ("Trade creditors", CanonicalKey.TRADE_PAYABLES, 100155),
+        ("Taxation", CanonicalKey.OTHER_PAYABLES, 60083),
+        (
+            "Deferred and contingent acquisition consideration",
+            CanonicalKey.DEFERRED_CONSIDERATION,
+            1726362,
+        ),
+        ("Accruals", CanonicalKey.OTHER_PAYABLES, 47939),
+        ("Bank loan", CanonicalKey.BORROWINGS_NON_CURRENT, 71993),
+        ("Finance leases and hire purchase contracts", CanonicalKey.LEASE_LIABILITIES, 18272),
+        ("Accrued expenditure", CanonicalKey.OTHER_PAYABLES, 779924),
+    ]
+    for i, (label, key, amount) in enumerate(note):
+        fact = template.fact.model_copy(
+            update={
+                "statement": Statement.BALANCE_SHEET_NOTE,
+                "canonical_key": key,
+                "label": label,
+                "period_end": "2026-06-30",
+                "value": str(amount),
+                "page_number": 27,
+                "quote": f"{label} {amount:,}",
+            }
+        )
+        out.append(replace(template, id=uuid.UUID(int=i + 1), fact=fact, amount=Decimal(amount)))
+    return out
+
+
+def test_creditors_note_breaks_down_the_balance_sheet_lumps(records: list[FactRecord]) -> None:
+    h = build_stage(_as_lumps_and_note(records)).historicals
+
+    assert h.passed, [c.detail for c in h.checks if not c.passed]
+    fy26 = h.year("FY2026")
+    assert fy26.get(Line.TRADE_PAYABLES) == Decimal(100155)
+    assert fy26.get(Line.BORROWINGS_CURRENT) == Decimal(12456)
+    assert fy26.get(Line.BORROWINGS_NON_CURRENT) == Decimal(71993)
+    assert fy26.get(Line.LEASE_LIABILITIES) == Decimal(24404)
+    assert fy26.get(Line.DEFERRED_CONSIDERATION) == Decimal(1726362)
+    assert fy26.get(Line.OTHER_PAYABLES) == Decimal(887946)
+    assert fy26.get(Line.CURRENT_LIABILITIES) == Decimal(1953127)  # shown, not added again
+    assert fy26.get(Line.OTHER_LIABILITIES) == Decimal(99)  # provisions: the only gap left
+    assert fy26.get(Line.TOTAL_LIABILITIES) == Decimal(2823415)
+    # FY2025 has no note in this document: its lumps leave the whole total as "other".
+    assert h.year("FY2025").lines[Line.OTHER_LIABILITIES].origin is Origin.PLUG
+
+
+def test_a_note_never_adds_to_a_balance_sheet_that_itemises_liabilities(
+    records: list[FactRecord],
+) -> None:
+    note = _as_lumps_and_note(records)
+    face = next(r for r in note if r.fact.label == "Creditors: amounts falling due within one year")
+    itemised = [
+        *note,
+        replace(
+            face,
+            id=uuid.UUID(int=99),
+            fact=face.fact.model_copy(
+                update={"canonical_key": CanonicalKey.TRADE_PAYABLES, "label": "Trade payables"}
+            ),
+            amount=Decimal(100155),
+        ),
+    ]
+    figures = to_figures(itemised)
+    from_note = {str(r.id) for r in itemised if r.fact.statement is Statement.BALANCE_SHEET_NOTE}
+    assert not from_note & {f.source for f in figures}
