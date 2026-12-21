@@ -34,7 +34,8 @@ const ROWS: Row[] = [
   ["Cash runs out in", (s) => never(s.cash_out_period)],
   [
     "Cash runway",
-    (s) => (s.runway_months === null ? "Beyond the plan" : formatKpi("runway_months", s.runway_months)),
+    (s) =>
+      s.runway_months === null ? "Beyond the plan" : formatKpi("runway_months", s.runway_months),
   ],
 ];
 
@@ -50,11 +51,15 @@ export function ScenariosView({
   const currency = payload.currency ? `${payload.currency} ` : "";
   const override =
     onOverride && shown.name !== "base"
-      ? (o: ForecastOverride) => onOverride({ ...o, scenario: shown.name as ScenarioOverride["scenario"] })
+      ? (o: ForecastOverride) =>
+          onOverride({ ...o, scenario: shown.name as ScenarioOverride["scenario"] })
       : undefined;
   return (
     <div className="flex flex-col gap-8">
-      <Comparison payload={payload} currency={currency} selected={selected} onSelect={setSelected} />
+      <section aria-label="Scenario comparison" className="flex flex-col gap-3">
+        <CaseTabs scenarios={payload.scenarios} selected={selected} onSelect={setSelected} />
+        <Comparison payload={payload} currency={currency} selected={selected} />
+      </section>
 
       {payload.commentary.length > 0 && (
         <section aria-label="Scenario commentary">
@@ -87,7 +92,10 @@ export function ScenariosView({
       </div>
 
       <section aria-label={`${shown.label} case`} className="flex flex-col gap-4">
-        <h3 className="text-lg font-semibold">{shown.label} case in detail</h3>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-200 pt-6">
+          <h3 className="text-lg font-semibold">{shown.label} case in detail</h3>
+          <CaseTabs scenarios={payload.scenarios} selected={selected} onSelect={setSelected} />
+        </div>
         {shown.name === "base" ? (
           <Muted>The base case is the approved 5-year forecast; change it in that tab.</Muted>
         ) : (
@@ -103,43 +111,72 @@ export function ScenariosView({
   );
 }
 
+function CaseTabs({
+  scenarios,
+  selected,
+  onSelect,
+}: {
+  scenarios: ScenarioCase[];
+  selected: ScenarioName;
+  onSelect: (name: ScenarioName) => void;
+}) {
+  return (
+    <div
+      role="tablist"
+      aria-label="Case shown in detail"
+      className="inline-flex w-fit rounded-lg border border-zinc-200 bg-zinc-50 p-1 text-sm"
+    >
+      {scenarios.map((s) => (
+        <button
+          key={s.name}
+          role="tab"
+          aria-selected={selected === s.name}
+          onClick={() => onSelect(s.name)}
+          className={`rounded-md px-4 py-1.5 font-medium transition-colors ${
+            selected === s.name
+              ? "bg-zinc-900 text-white shadow-sm"
+              : "text-zinc-600 hover:bg-white"
+          }`}
+        >
+          {s.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function Comparison({
   payload,
   currency,
   selected,
-  onSelect,
 }: {
   payload: ScenariosPayload;
   currency: string;
   selected: ScenarioName;
-  onSelect: (name: ScenarioName) => void;
 }) {
   const lastYear = payload.scenarios[0]?.summary.last_year;
+  const cell = (name: ScenarioName) =>
+    selected === name ? "bg-sky-50 font-semibold text-zinc-900" : "text-zinc-600";
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-sm tabular-nums">
         <caption className="pb-2 text-left font-semibold">
           Scenarios{" "}
           <span className="font-normal text-zinc-500">
-            ({lastYear} figures; choose a case to see it in detail)
+            ({lastYear} figures for all three cases; the highlighted one is shown in detail below)
           </span>
         </caption>
         <thead>
           <tr className="border-b border-zinc-200">
             <th />
             {payload.scenarios.map((s) => (
-              <th key={s.name} className="py-2 text-right font-medium">
-                <button
-                  aria-pressed={selected === s.name}
-                  onClick={() => onSelect(s.name)}
-                  className={`rounded-md px-3 py-1 ${
-                    selected === s.name
-                      ? "bg-zinc-900 text-white"
-                      : "hover:bg-zinc-100"
-                  }`}
-                >
-                  {s.label}
-                </button>
+              <th
+                key={s.name}
+                scope="col"
+                aria-current={selected === s.name ? "true" : undefined}
+                className={`px-3 py-2 text-right font-medium ${cell(s.name)}`}
+              >
+                {s.label}
               </th>
             ))}
           </tr>
@@ -149,7 +186,7 @@ function Comparison({
             <tr key={label} className="border-b border-zinc-100">
               <td className="py-1 pr-4">{label}</td>
               {payload.scenarios.map((s) => (
-                <td key={s.name} className="py-1 text-right">
+                <td key={s.name} className={`px-3 py-1 text-right ${cell(s.name)}`}>
                   {value(s.summary, currency)}
                 </td>
               ))}
@@ -175,8 +212,8 @@ function Assumptions({ scenarios }: { scenarios: ScenarioCase[] }) {
             ))}
           </ul>
           <p className="mt-2 text-xs text-zinc-500">
-            Stated changes to the base drivers in every year; a person&apos;s override for this
-            case wins over them.
+            Stated changes to the base drivers in every year; a person&apos;s override for this case
+            wins over them.
           </p>
         </div>
       ))}

@@ -120,8 +120,15 @@ describe("ScenariosView", () => {
   it("overrides an input of the selected case only", async () => {
     const onOverride = vi.fn().mockResolvedValue(undefined);
     render(<ScenariosView payload={payload} onOverride={onOverride} />);
-    fireEvent.click(screen.getByRole("button", { name: "Downside" }));
+    fireEvent.click(screen.getAllByRole("tab", { name: "Downside" })[0]);
     expect(screen.getByText("Downside case in detail")).toBeInTheDocument();
+    for (const tab of screen.getAllByRole("tab", { name: "Downside" })) {
+      expect(tab).toHaveAttribute("aria-selected", "true");
+    }
+    expect(screen.getByRole("columnheader", { name: "Downside" })).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
     fireEvent.click(screen.getByRole("button", { name: "Revenue growth every year" }));
     fireEvent.change(screen.getByLabelText("Applies to"), { target: { value: "year" } });
     fireEvent.change(screen.getByLabelText("New value (%)"), { target: { value: "5" } });
