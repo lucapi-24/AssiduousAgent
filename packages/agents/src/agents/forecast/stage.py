@@ -45,6 +45,7 @@ from fin_engine.forecast import (
 HALF_YEAR = 6
 CENT = Decimal("0.01")
 MILLION = Decimal(1_000_000)
+THOUSAND = Decimal(1000)
 _CURRENCY_SYMBOL = {"EUR": "€", "GBP": "£", "USD": "$"}
 
 
@@ -193,7 +194,12 @@ def format_value(value: Decimal, unit: Unit, currency: str | None, decimals: int
     sign = "-" if value < 0 else ""
     symbol = _CURRENCY_SYMBOL.get(currency or "", f"{currency} " if currency else "")
     amount = abs(value)
-    shown = f"{amount / MILLION:,.2f}m" if amount >= MILLION else f"{amount:,.0f}"
+    if amount >= MILLION:
+        shown = f"{amount / MILLION:,.2f}m"
+    elif amount >= THOUSAND:
+        shown = f"{amount / THOUSAND:,.0f}k"  # a board reads €998k, not €998,002
+    else:
+        shown = f"{amount:,.0f}"
     return f"{sign}{symbol}{shown}"
 
 

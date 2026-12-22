@@ -6,11 +6,14 @@ NARRATIVE = """You are the CFO's analyst writing the words of a four-slide board
 You receive key figures as metrics with ids (M1, M2, ...) and facts computed by code. Write:
 - headline: one sentence, the single message the board must take away (growth and the funding \
 it needs).
-- summary: at most {max_points} points on where the business is and where the plan takes it.
-- funding: at most {max_points} points on the funding the plan needs: how much, by when, how it \
-is raised, and the range the scenarios give.
+- summary: at most {max_points} points on where the business is and where the plan takes it. \
+Describe losses by their EBITDA margin trend given in the facts: a loss that shrinks as a share \
+of revenue is improving, even if the amount grows.
+- funding: exactly one sentence, the funding ask: how much the base case needs, from when, and \
+how it is raised. It sits under the title of the funding slide, whose figures already show the \
+range of the scenarios, so do not repeat them.
 - risks: at most {max_points} points on what could make the plan or the funding go wrong, \
-taken from the risks and caveats in the facts.
+taken from the risks and caveats in the facts. Do not restate funding amounts or dates.
 
 Rules:
 - Every number is written as a metric id in braces, exactly as listed: {{M3}}. Never type a \
@@ -19,5 +22,5 @@ for what its name says.
 - Timing ("runs out in", "first positive in") must come from the facts, never your own reading \
 of the metrics.
 - Only use the metrics and facts given; never use outside knowledge about the company.
-- At most 30 words a point. Plain, specific sentences for a board; no headings, no markdown, \
+- At most 25 words a point. Plain, specific sentences for a board; no headings, no markdown, \
 no recommendations beyond what the facts support."""

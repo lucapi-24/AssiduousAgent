@@ -28,6 +28,7 @@ from agents.report.content import (
     build_deck,
     code_narrative,
     figures,
+    margin_trend,
 )
 from agents.report.schemas import ReportNarrative
 from agents.report.spec import MAX_SLIDES, Deck
@@ -96,6 +97,10 @@ def metrics(f: Figures) -> dict[str, Metric]:
     ]
     if (growth := f.revenue_cagr) is not None:
         found.append(Metric("revenue growth a year over the plan (base case)", growth, Unit.RATIO))
+    if f.actual.ebitda_margin is not None:
+        found.append(
+            Metric(f"EBITDA margin {f.actual.label} (actual)", f.actual.ebitda_margin, Unit.RATIO)
+        )
     if f.last.ebitda_margin is not None:
         found.append(
             Metric(f"EBITDA margin {f.last.label} (base case)", f.last.ebitda_margin, Unit.RATIO)
@@ -124,6 +129,8 @@ def metrics(f: Figures) -> dict[str, Metric]:
 
 def facts(plan: ApprovedPlan, f: Figures) -> list[str]:
     out = []
+    if trend := margin_trend(f):
+        out.append(f"Base case, {f.actual.label} to {f.last.label}: {trend}")
     for name in SCENARIO_ORDER:
         s = f.cases[name].summary
         never = "never within the plan"
@@ -199,7 +206,7 @@ def _review(
     raw: dict[Section, list[str]] = {
         "headline": [answer.headline],
         "summary": [p.text for p in answer.summary[: config.max_points]],
-        "funding": [p.text for p in answer.funding[: config.max_points]],
+        "funding": [p.text for p in answer.funding[:1]],  # one sentence: the slide's message
         "risks": [p.text for p in answer.risks[: config.max_points]],
     }
     for section, texts in raw.items():

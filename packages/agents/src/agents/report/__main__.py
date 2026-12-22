@@ -27,6 +27,7 @@ from agents.forecast.__main__ import _plan_drivers
 from agents.llm import StructuredLLM
 from agents.providers import Provider, build_llm
 from agents.report import ApprovedPlan, ReportConfig, render, run_stage, stage_output
+from agents.report.content import document_label
 from agents.report.spec import Deck
 from agents.scenarios import run_stage as run_scenarios
 from agents.scenarios import stage_output as scenarios_output
@@ -84,11 +85,13 @@ async def _run(args: argparse.Namespace) -> Deck:
 
 
 def _document_names(paths: list[Path]) -> dict[str, str]:
-    """Document id → report file name (ids derive from the file name, see ``load_report``)."""
+    """Document id → readable name (type and period of the report, else its file name)."""
     names = {}
     for path in paths:
         for record in load_reports([path])[:1]:
-            names[str(record.document_id)] = path.stem
+            names[str(record.document_id)] = document_label(
+                record.document_type.value, record.document_period_end, path.name
+            )
     return names
 
 

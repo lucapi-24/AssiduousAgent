@@ -29,6 +29,7 @@ from agents.report import (
     run_stage,
     stage_output,
 )
+from agents.report.content import document_label
 from agents.report.schemas import ReportNarrative
 from agents.report.stage import metrics
 from agents.scenarios import run_stage as run_scenarios
@@ -124,6 +125,33 @@ def test_charts_say_what_the_tables_say(plan: ApprovedPlan) -> None:
     # The table and chart slides carry no bullet column, so the chart has the full width.
     assert deck.slides[1].bullets == []
     assert deck.slides[2].bullets == []
+
+
+def test_slides_keep_text_short(plan: ApprovedPlan) -> None:
+    result = build(plan)
+    deck = result.deck
+    funding = deck.slides[3]
+    # The funding ask is the slide's message; the points underneath are risks only.
+    assert funding.takeaway == result.narrative.funding[0]
+    assert funding.bullets == result.narrative.risks[:3]
+    assert len(result.narrative.funding) == 1
+    scenarios = deck.slides[2].table
+    assert scenarios is not None
+    assert [r.label for r in scenarios.rows][-1] == "Funding need (peak)"
+    # Losses are described by their share of revenue (in this fixture costs outgrow revenue).
+    assert deck.slides[1].takeaway.endswith("losses grow from 68.2% to 156% of revenue.")
+    assert "€998k" in _texts(deck)
+    assert "998,002" not in _texts(deck)
+
+
+def test_documents_are_named_for_a_board() -> None:
+    assert (
+        document_label("interim_results", date(2025, 12, 31), "Senus_HY_PR_V19-FINAL.pdf")
+        == "Half-year results Dec 2025"
+    )
+    assert document_label("annual_report", date(2026, 6, 30), "x.pdf") == "Annual report FY2026"
+    assert document_label("annual_report", None, "x.pdf") == "Annual report"
+    assert document_label("other", None, "Board pack.pdf") == "Board pack"
 
 
 def test_checks_and_payload_round_trip(plan: ApprovedPlan) -> None:

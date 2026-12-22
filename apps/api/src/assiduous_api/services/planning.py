@@ -34,6 +34,7 @@ from agents.report import build as build_report
 from agents.report import edit as edit_narrative
 from agents.report import run_stage as run_report
 from agents.report import stage_output as report_output
+from agents.report.content import document_label
 from agents.report.stage import Section
 from agents.scenarios import run_stage as run_scenarios
 from agents.scenarios import stage_output as scenarios_output
@@ -193,16 +194,21 @@ async def approved_plan(session: AsyncSession, run: PlanRun) -> ApprovedPlan:
         outputs[stage] = attempt.output["payload"]
     company = await session.get(Company, run.company_id)
     assert company is not None  # noqa: S101 - foreign key
-    documents = await session.execute(
-        select(Document.id, Document.filename).where(Document.company_id == run.company_id)
-    )
+    documents = await session.scalars(select(Document).where(Document.company_id == run.company_id))
     return ApprovedPlan(
         company=company.name,
         historicals=outputs[StageName.HISTORICALS],
         assumptions=outputs[StageName.ASSUMPTIONS],
         scenarios=outputs[StageName.SCENARIOS],
         prepared_on=datetime.now(UTC).date(),
-        documents={str(i): name for i, name in documents.all()},
+        documents={
+            str(d.id): document_label(
+                None if d.document_type is None else d.document_type.value,
+                _document_period_end(d),
+                d.filename,
+            )
+            for d in documents
+        },
     )
 
 

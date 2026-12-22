@@ -88,6 +88,30 @@ class ApprovedPlan:
     documents: Mapping[str, str] = field(default_factory=dict)  # document id → name
 
 
+_DOCUMENT_LABELS = {
+    "annual_report": "Annual report",
+    "preliminary_results": "Preliminary results",
+    "interim_results": "Half-year results",
+    "admission_document": "Admission document",
+    "trading_update": "Trading update",
+    "agm_statement": "AGM statement",
+    "capital_markets": "Fundraise announcement",
+    "investor_presentation": "Investor presentation",
+}
+_FULL_YEAR = {"annual_report", "preliminary_results"}
+
+
+def document_label(document_type: str | None, period_end: date | None, filename: str) -> str:
+    """A name a board can read ("Half-year results Dec 2025"), not the uploaded file's name."""
+    kind = _DOCUMENT_LABELS.get(document_type or "")
+    if kind is None:
+        return filename.rsplit(".", 1)[0]
+    if period_end is None:
+        return kind
+    when = f"FY{period_end.year}" if document_type in _FULL_YEAR else f"{period_end:%b %Y}"
+    return f"{kind} {when}"
+
+
 # --- Reading the payloads --------------------------------------------------------------------
 
 
@@ -309,7 +333,9 @@ def summary_tiles(f: Figures) -> list[Tile]:
         Tile(
             label=f"EBITDA {f.last.label}",
             value=money(f.last.ebitda, f.currency),
-            note=f"positive from {ebitda_in}" if ebitda_in else "negative throughout the plan",
+            note=f"positive from {ebitda_in}"
+            if ebitda_in
+            else (margin_trend(f) or "negative throughout the plan"),
             tone=Tone.GOOD if ebitda_in else Tone.BAD,
         ),
         Tile(
@@ -459,10 +485,6 @@ def scenario_table(f: Figures) -> Table:
                 [scaled(c.amount("peak_funding"), scale) for c in ordered],
                 bold=True,
             ),
-            row(
-                "Cash runs out without funding",
-                [c.summary.get("cash_out_period") or "Not in plan" for c in ordered],
-            ),
         ],
         unit_note=f"{symbol(f.currency)}{scale.suffix}; negatives in brackets",
     )
@@ -501,6 +523,7 @@ def _citation(plan: ApprovedPlan, fact_ids: Sequence[str]) -> str:
         if source is None:
             continue
         name = plan.documents.get(str(source.get("document_id")), "Company documents")
+        name = name.removesuffix(".pdf")
         page = source.get("page")
         return f"{name}, p. {page}" if page else name
     return ""
@@ -577,7 +600,6 @@ def funding_tiles(f: Figures) -> list[Tile]:
 
 
 def code_summary(f: Figures) -> list[str]:
-    base = f.cases["base"]
     out = []
     growth = f.revenue_cagr
     out.append(
@@ -586,33 +608,26 @@ def code_summary(f: Figures) -> list[str]:
         + (f" ({pct(growth)} a year)." if growth is not None else ".")
     )
     ebitda_in = f.first_year("ebitda")
-    out.append(
-        f"EBITDA turns positive in {ebitda_in}."
-        if ebitda_in
-        else f"EBITDA stays negative through {f.last.label} "
-        f"({money(f.last.ebitda, f.currency)} in the last year)."
-    )
-    if base.summary.get("first_funding_period"):
-        out.append(
-            f"Cash falls below the buffer in {base.summary['first_funding_period']}; the base case "
-            f"needs {money(base.amount('peak_funding'), f.currency)} of funding by "
-            f"{base.summary.get('peak_funding_period')}."
-        )
+    trend = margin_trend(f)
+    if ebitda_in:
+        out.append(f"EBITDA turns positive in {ebitda_in}.")
     else:
-        out.append("The base case needs no new funding over the plan.")
+        out.append(
+            f"EBITDA stays negative through {f.last.label}" + (f"; {trend}." if trend else ".")
+        )
+    # Funding is the headline and the funding slide's message; not repeated here.
     return out
 
 
 def code_funding(f: Figures) -> list[str]:
-    base, up, down = (f.cases[n] for n in SCENARIO_ORDER)
+    base = f.cases["base"]
     if not base.summary.get("first_funding_period"):
-        return ["No raise is needed in the base case; the downside shows the buffer to keep."]
+        return ["No new funding is needed in the base case."]
+    out = base.summary.get("cash_out_period")
     return [
-        f"The base case needs {money(base.amount('peak_funding'), f.currency)}, first drawn in "
-        f"{base.summary['first_funding_period']} and peaking in "
-        f"{base.summary.get('peak_funding_period')}.",
-        f"The downside needs {money(down.amount('peak_funding'), f.currency)}; the upside "
-        f"{money(up.amount('peak_funding'), f.currency)}.",
+        f"The base case needs {money(base.amount('peak_funding'), f.currency)} of new funding "
+        f"from {base.summary['first_funding_period']}"
+        + (f"; without it, cash runs out in {out}." if out else ".")
     ]
 
 
@@ -663,12 +678,26 @@ def cases_note(f: Figures) -> str:
     return f"Upside and downside move {listed} up or down from the base case."
 
 
+def margin_trend(f: Figures) -> str:
+    """How the EBITDA margin moves over the plan, in words (empty if it cannot be told)."""
+    first, last = f.actual.ebitda_margin, f.last.ebitda_margin
+    if first is None or last is None:
+        return ""
+    if first < 0 and last < 0:
+        verb = "fall" if last > first else "grow"
+        return f"losses {verb} from {pct(-first)} to {pct(-last)} of revenue"
+    return f"EBITDA margin moves from {pct(first)} to {pct(last)}"
+
+
 def _plan_takeaway(f: Figures) -> str:
     growth = f.revenue_cagr
     ebitda_in = f.first_year("ebitda")
     grows = f"Revenue grows {pct(growth)} a year" if growth is not None else "Revenue changes"
-    turns = f"EBITDA turns positive in {ebitda_in}" if ebitda_in else "EBITDA stays negative"
-    return f"{grows} to {f.last.label}; {turns}."
+    if ebitda_in:
+        then = f"EBITDA turns positive in {ebitda_in}"
+    else:
+        then = margin_trend(f) or "EBITDA stays negative"
+    return f"{grows} to {f.last.label}; {then}."
 
 
 def _scenario_takeaway(f: Figures) -> str:
@@ -721,11 +750,11 @@ def build_deck(plan: ApprovedPlan, f: Figures, narrative: Narrative) -> Deck:
             ),
             Slide(
                 title="Runway and funding",
-                takeaway=_funding_takeaway(f),
+                takeaway=narrative.funding[0] if narrative.funding else _funding_takeaway(f),
                 tiles=funding_tiles(f),
                 table=assumptions_table(plan, f),
-                bullets=[*narrative.funding, *narrative.risks],
-                bullets_title="Funding plan and risks",
+                bullets=narrative.risks[:3],
+                bullets_title="Risks",
                 footnote="Funding is sized by the model to keep the cash buffer; it is not "
                 "committed. Sources are pages of the uploaded documents.",
             ),

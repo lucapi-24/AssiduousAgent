@@ -127,7 +127,8 @@ def test_interim_revenue_sets_the_budget_split(records: list[FactRecord]) -> Non
 
 def test_values_are_formatted_for_people() -> None:
     assert format_value(Decimal("1234567"), Unit.AMOUNT, "EUR") == "€1.23m"
-    assert format_value(Decimal("-98765.4"), Unit.AMOUNT, "GBP") == "-£98,765"
+    assert format_value(Decimal("-98765.4"), Unit.AMOUNT, "GBP") == "-£99k"
+    assert format_value(Decimal("950"), Unit.AMOUNT, "EUR") == "€950"
     assert format_value(Decimal("0.1923"), Unit.RATIO, None) == "19.2%"
     assert format_value(Decimal("54.4"), Unit.DAYS, None) == "54 days"
 
