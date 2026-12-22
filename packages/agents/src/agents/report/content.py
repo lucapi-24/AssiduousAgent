@@ -351,17 +351,15 @@ def _column_header(col: Column) -> str:
 def plan_table(f: Figures) -> Table:
     columns = [*f.history, *f.base]
     scale = table_scale([c.revenue for c in columns] + [c.cash for c in columns])
+    # Few rows, so the chart below has room: growth, profitability and cash burn. Gross
+    # margin, net income, cash and funding are on the other slides or follow from these.
     amount_rows = (
         ("Revenue", "revenue", True),
         ("EBITDA", "ebitda", True),
-        ("Net income", "net_income", False),
         ("Free cash flow", "free_cash_flow", False),
-        ("Closing cash", "cash", False),
-        ("Funding raised in year", "funding_raised", False),
     )
     ratio_rows = (
         ("Revenue growth", "growth", 1),
-        ("Gross margin", "gross_margin", 2),
         ("EBITDA margin", "ebitda_margin", 3),
     )
     rows = [
@@ -386,9 +384,15 @@ def _chart_number_format(scale: Scale) -> str:
     return "#,##0.0" if scale.decimals else "#,##0"
 
 
+def chart_scale(values: Sequence[Decimal | None]) -> Scale:
+    """Millions with one decimal from a million up: short axis labels a board reads at once."""
+    largest = max((abs(v) for v in values if v is not None), default=ZERO)
+    return Scale(MILLION, "m", 1) if largest >= MILLION else Scale(THOUSAND, "k", 0)
+
+
 def plan_chart(f: Figures) -> Chart:
     columns = [*f.history, *f.base]
-    scale = table_scale([c.revenue for c in columns])
+    scale = chart_scale([c.revenue for c in columns] + [c.ebitda for c in columns])
 
     def values(attr: str) -> list[float | None]:
         out: list[float | None] = []
@@ -411,7 +415,7 @@ def plan_chart(f: Figures) -> Chart:
 
 def funding_chart(f: Figures) -> Chart:
     """Revenue against the new funding each base-case year needs."""
-    scale = table_scale([c.revenue for c in f.base] + [c.funding_raised for c in f.base])
+    scale = chart_scale([c.revenue for c in f.base] + [c.funding_raised for c in f.base])
 
     def values(attr: str) -> list[float | None]:
         return [
@@ -446,7 +450,6 @@ def scenario_table(f: Figures) -> Table:
         rows=[
             row(f"Revenue {last}", [scaled(c.amount("revenue"), scale) for c in ordered]),
             row(f"EBITDA {last}", [scaled(c.amount("ebitda"), scale) for c in ordered]),
-            row(f"EBITDA margin {last}", [pct(c.amount("ebitda_margin")) for c in ordered]),
             row(
                 "EBITDA positive from",
                 [c.summary.get("ebitda_positive_in") or "Not in plan" for c in ordered],
@@ -460,34 +463,34 @@ def scenario_table(f: Figures) -> Table:
                 "Cash runs out without funding",
                 [c.summary.get("cash_out_period") or "Not in plan" for c in ordered],
             ),
-            row(f"Closing cash {last}", [scaled(c.amount("closing_cash"), scale) for c in ordered]),
         ],
         unit_note=f"{symbol(f.currency)}{scale.suffix}; negatives in brackets",
     )
 
 
+def cumulative_funding(columns: Sequence[Column]) -> list[Decimal]:
+    """New funding raised from the start of the plan to the end of each year."""
+    total, out = ZERO, []
+    for col in columns:
+        total += col.funding_raised or ZERO
+        out.append(total)
+    return out
+
+
 def scenario_chart(f: Figures) -> Chart:
+    """Funding each case has needed so far; its last point is the case's funding need."""
     ordered = [f.cases[n] for n in SCENARIO_ORDER]
-    per_case = {c.name: forecast_columns(c.forecast) for c in ordered}
-    scale = table_scale([col.cash_before_funding for cols in per_case.values() for col in cols])
+    per_case = {c.name: cumulative_funding(forecast_columns(c.forecast)) for c in ordered}
+    scale = chart_scale([v for values in per_case.values() for v in values])
     return Chart(
         kind=ChartKind.LINES,
-        title=f"Cash before new funding ({symbol(f.currency)}{scale.suffix})",
-        categories=[col.label for col in per_case["base"]],
+        title=f"New funding needed to date ({symbol(f.currency)}{scale.suffix})",
+        categories=[col.label for col in f.base],
         series=[
-            Series(
-                name=c.label,
-                values=[
-                    None
-                    if col.cash_before_funding is None
-                    else float(col.cash_before_funding / scale.divisor)
-                    for col in per_case[c.name]
-                ],
-            )
+            Series(name=c.label, values=[float(v / scale.divisor) for v in per_case[c.name]])
             for c in ordered
         ],
         number_format=_chart_number_format(scale),
-        unit_note="Below zero is the cumulative funding the case needs",
     )
 
 
@@ -648,41 +651,16 @@ def code_narrative(plan: ApprovedPlan, f: Figures) -> Narrative:
     return Narrative(headline, code_summary(f), code_funding(f), code_risks(plan))
 
 
-def _first_points(points: Sequence[str], fallback: Sequence[str], limit: int = 3) -> list[str]:
-    return list(points[:limit]) if points else list(fallback[:limit])
-
-
-def code_drivers(f: Figures) -> list[str]:
-    """What the base forecast runs on, when the approved forecast has no commentary."""
-    inputs = {i["key"]: i for i in f.cases["base"].forecast.get("inputs", [])}
-
-    def first(key: str) -> Decimal | None:
-        spec = inputs.get(key)
-        return D(spec["values"][0]["value"]) if spec and spec["values"] else None
-
-    out = []
-    growth, opex = first("revenue_growth"), first("opex_growth")
-    if growth is not None and opex is not None:
-        out.append(
-            f"Revenue grows {pct(growth)} a year and operating costs {pct(opex)} a year in "
-            f"{f.base[1].label if len(f.base) > 1 else 'the first year'}."
-        )
-    if (margin := first("gross_margin")) is not None:
-        out.append(f"Gross margin is held at {pct(margin)}.")
-    if (invest := first("investment_to_revenue")) is not None:
-        out.append(f"Investment runs at {pct(invest)} of revenue.")
-    return out
-
-
-def code_cases(f: Figures) -> list[str]:
-    """One line per case on how it moves the base drivers."""
-    out = []
-    for name in ("upside", "downside"):
-        case = f.cases[name]
-        notes = [a["note"].split(": ", 1)[-1] for a in case.adjustments]
-        if notes:
-            out.append(f"{case.label}: {'; '.join(notes)}.")
-    return out
+def cases_note(f: Figures) -> str:
+    """One line on what the upside and downside change (the steps are in the app)."""
+    keys = dict.fromkeys(
+        a["input"] for name in ("upside", "downside") for a in f.cases[name].adjustments
+    )
+    if not keys:
+        return "Upside and downside differ from the base case only by overrides made in review."
+    moved = [_INPUT_LABELS.get(k, k).lower() for k in keys]
+    listed = ", ".join(moved[:-1]) + f" and {moved[-1]}" if len(moved) > 1 else moved[0]
+    return f"Upside and downside move {listed} up or down from the base case."
 
 
 def _plan_takeaway(f: Figures) -> str:
@@ -710,8 +688,6 @@ def _checks_note(plan: ApprovedPlan) -> str:
 
 
 def build_deck(plan: ApprovedPlan, f: Figures, narrative: Narrative) -> Deck:
-    base_commentary = f.cases["base"].forecast.get("commentary", [])
-    scenario_commentary = plan.scenarios.get("commentary", [])
     return Deck(
         company=plan.company,
         title=f"{plan.company}: five-year plan and funding",
@@ -735,18 +711,13 @@ def build_deck(plan: ApprovedPlan, f: Figures, narrative: Narrative) -> Deck:
                 takeaway=_plan_takeaway(f),
                 table=plan_table(f),
                 chart=plan_chart(f),
-                bullets=_first_points(base_commentary, code_drivers(f)),
-                bullets_title="What drives the forecast",
             ),
             Slide(
                 title="Scenarios",
                 takeaway=_scenario_takeaway(f),
                 table=scenario_table(f),
                 chart=scenario_chart(f),
-                bullets=_first_points(scenario_commentary, code_cases(f)),
-                bullets_title="How the cases differ",
-                footnote="Upside and downside move the base drivers by fixed steps, "
-                "then apply any overrides made in review.",
+                footnote=cases_note(f),
             ),
             Slide(
                 title="Runway and funding",

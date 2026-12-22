@@ -106,6 +106,26 @@ def test_deck_has_four_slides_built_from_the_approved_figures(plan: ApprovedPlan
     assert all(o == "code" for o in result.origins.values())
 
 
+def test_charts_say_what_the_tables_say(plan: ApprovedPlan) -> None:
+    deck = build(plan).deck
+    chart = deck.slides[2].chart
+    assert chart is not None
+    peaks = {
+        s["label"]: float(s["summary"]["peak_funding"]) / 1_000_000
+        for s in plan.scenarios["scenarios"]
+    }
+    # Funding needed to date ends at each case's funding need (in millions).
+    for series in chart.series:
+        last = series.values[-1]
+        assert last is not None
+        assert last == pytest.approx(peaks[series.name], abs=0.01)
+    assert deck.slides[1].chart is not None
+    assert deck.slides[1].chart.title.endswith("(€m)")
+    # The table and chart slides carry no bullet column, so the chart has the full width.
+    assert deck.slides[1].bullets == []
+    assert deck.slides[2].bullets == []
+
+
 def test_checks_and_payload_round_trip(plan: ApprovedPlan) -> None:
     output = stage_output(build(plan))
     payload = json.loads(json.dumps(output.payload))

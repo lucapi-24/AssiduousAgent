@@ -158,9 +158,9 @@ class _Painter:
         if spec.footnote:
             self.text(
                 MARGIN,
-                HEIGHT - Inches(0.72),
+                HEIGHT - Inches(0.9),
                 CONTENT_WIDTH,
-                Inches(0.3),
+                Inches(0.45),
                 spec.footnote,
                 size=9,
                 color=t.muted,
@@ -173,17 +173,21 @@ class _Painter:
         if spec.tiles:
             self.tiles(spec.tiles, top)
             top += Inches(1.45) + GAP
+        if spec.footnote:
+            bottom -= Inches(0.2)  # a footnote may take two lines
         side = Inches(4.4)  # bullets column when it shares the row
+        # Without points, the chart takes the full width.
+        chart_width = CONTENT_WIDTH - side - GAP if spec.bullets else CONTENT_WIDTH
         if spec.table and spec.chart:
             height = self.table(spec.table, MARGIN, top, CONTENT_WIDTH)
             top += height + GAP
-            self.chart(spec.chart, MARGIN, top, CONTENT_WIDTH - side - GAP, bottom - top)
+            self.chart(spec.chart, MARGIN, top, chart_width, bottom - top)
             self.bullets(spec, MARGIN + CONTENT_WIDTH - side, top, side, bottom - top)
         elif spec.table:
             self.table(spec.table, MARGIN, top, CONTENT_WIDTH - side - GAP)
             self.bullets(spec, MARGIN + CONTENT_WIDTH - side, top, side, bottom - top)
         elif spec.chart:
-            self.chart(spec.chart, MARGIN, top, CONTENT_WIDTH - side - GAP, bottom - top)
+            self.chart(spec.chart, MARGIN, top, chart_width, bottom - top)
             self.bullets(spec, MARGIN + CONTENT_WIDTH - side, top, side, bottom - top)
         else:
             self.bullets(spec, MARGIN, top, CONTENT_WIDTH, bottom - top, size=15)
@@ -317,9 +321,9 @@ class _Painter:
         chart.has_legend = True
         chart.legend.position = XL_LEGEND_POSITION.BOTTOM
         chart.legend.include_in_layout = False
-        chart.legend.font.size = Pt(10)
+        chart.legend.font.size = Pt(11)
         chart.font.name = t.font
-        chart.font.size = Pt(10)
+        chart.font.size = Pt(11)
         chart.font.color.rgb = RGBColor.from_string(t.muted)
         value_axis = chart.value_axis
         value_axis.has_major_gridlines = True
