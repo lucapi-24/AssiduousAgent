@@ -43,7 +43,7 @@ KEY_INPUTS = (
     "minimum_cash",
     "equity_funding_share",
 )
-_INPUT_LABELS = {
+INPUT_LABELS = {
     "revenue_growth": "Revenue growth",
     "gross_margin": "Gross margin",
     "opex_growth": "Operating cost growth",
@@ -58,7 +58,7 @@ _INPUT_LABELS = {
     "equity_funding_share": "Share funded by equity",
     "debt_repayment": "Debt repaid a year",
 }
-_ORIGIN_LABELS = {
+ORIGIN_LABELS = {
     "driver": "Approved driver",
     "override": "Changed in review",
     "default": "Policy default",
@@ -66,7 +66,7 @@ _ORIGIN_LABELS = {
     "ramp": "Climbs to management target",
 }
 # How an approved driver was set (fin_engine.Method values).
-_METHOD_LABELS = {
+METHOD_LABELS = {
     "historical": "From the accounts",
     "document": "Stated in documents",
     "judgement": "Analyst judgement",
@@ -502,7 +502,7 @@ def assumptions_table(plan: ApprovedPlan, f: Figures) -> Table:
         cited = citation(plan, sources) if sources else ""
         rows.append(
             Row(
-                label=_INPUT_LABELS.get(key, key),
+                label=INPUT_LABELS.get(key, key),
                 cells=[describe_values(spec, f.currency), _shorten(reason), cited or NONE],
             )
         )
@@ -531,7 +531,7 @@ def scenario_table(f: Figures) -> Table:
     keys = list(dict.fromkeys([*adjusted, *changed]))
     rows = [
         Row(
-            label=_INPUT_LABELS.get(key, key),
+            label=INPUT_LABELS.get(key, key),
             cells=[
                 describe_values(case_inputs[key], f.currency) if key in case_inputs else NONE
                 for case_inputs in inputs
@@ -667,7 +667,7 @@ def plan_risks(f: Figures) -> list[str]:
 def code_risks(plan: ApprovedPlan, f: Figures) -> list[str]:
     out = [cited_risk(plan, r) for r in plan.assumptions.get("risks", [])[:MAX_RISKS]]
     judgement = [
-        _INPUT_LABELS.get(d["key"], d["key"]).lower()
+        INPUT_LABELS.get(d["key"], d["key"]).lower()
         for d in plan.assumptions.get("drivers", [])
         if d.get("method") == "judgement"
     ]

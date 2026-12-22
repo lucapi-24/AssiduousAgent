@@ -8,6 +8,7 @@ from uuid import UUID
 
 import httpx
 import pytest
+from openpyxl import Workbook, load_workbook
 from pptx import Presentation
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -314,6 +315,12 @@ async def _scenarios(
     assert float(cases["downside"]["summary"]["equity_raised"]) == 0
     assert float(cases["base"]["summary"]["peak_debt"]) == 0
 
+    model = await _model(client, headers, run_id)
+    assert {"Base", "Upside", "Downside"} <= set(model.sheetnames)
+    reasons = [str(c.value) for c in model["Assumptions"]["I"] if c.value]
+    assert any(r.startswith("bank facility (") for r in reasons)  # who and why, by name
+    assert any("slower" in r for r in reasons)
+
     # Changing the base case re-runs the forecast and makes the scenarios stale.
     rebased = await client.post(
         f"/plan-runs/{run_id}/forecast/overrides",
@@ -322,7 +329,19 @@ async def _scenarios(
     )
     assert rebased.status_code == 202
     assert _stage(rebased.json(), "scenarios")["status"] == "stale"
+    pending = await client.get(f"/plan-runs/{run_id}/model/download", headers=headers)
+    assert pending.status_code == 409  # never a model of figures that are being replaced
     await _run_queued(queue, sessionmaker)
+    model = await _model(client, headers, run_id)  # the base case is up to date again
+    assert "Base" in model.sheetnames
+    assert "Downside" not in model.sheetnames
+
+
+async def _model(client: httpx.AsyncClient, headers: dict[str, str], run_id: str) -> Workbook:
+    download = await client.get(f"/plan-runs/{run_id}/model/download", headers=headers)
+    assert download.status_code == 200, download.text
+    assert 'filename="senus-plc-financial-model-' in download.headers["content-disposition"]
+    return load_workbook(BytesIO(download.content))
 
 
 async def _report(

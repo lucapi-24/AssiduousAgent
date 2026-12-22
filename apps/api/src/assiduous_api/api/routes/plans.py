@@ -1,11 +1,13 @@
 """Plan runs: start the pipeline, follow each stage, approve it or override its output."""
 
+import asyncio
 import re
 from collections import defaultdict
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Annotated, cast
 from uuid import UUID
 
+import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel
 from sqlalchemy import select
@@ -13,6 +15,8 @@ from sqlalchemy import select
 from agents import PIPELINE, StageName
 from agents.report import Deck, render
 from agents.report.stage import Section
+from agents.workbook import WorkbookError
+from agents.workbook import build as build_workbook
 from assiduous_api.api.deps import CompanyDep, CurrentUser, EditorUser, QueueDep, SessionDep
 from assiduous_api.api.schemas import (
     ApproveRequest,
@@ -44,6 +48,7 @@ from assiduous_api.services import planning
 from fin_engine import DRIVER_SPECS, DriverKey
 
 router = APIRouter(tags=["plans"])
+log = structlog.get_logger()
 
 
 async def get_plan_run(plan_run_id: UUID, user: CurrentUser, session: SessionDep) -> PlanRun:
@@ -339,9 +344,48 @@ async def override_driver(
 PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 
 
-def _filename(deck: Deck) -> str:
-    company = re.sub(r"[^A-Za-z0-9]+", "-", deck.company).strip("-").lower() or "company"
-    return f"{company}-board-report-{deck.prepared_on.isoformat()}.pptx"
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def _attachment(content: bytes, media_type: str, company: str, what: str, day: date) -> Response:
+    """A download named after the company, the document and the day it was prepared."""
+    slug = re.sub(r"[^A-Za-z0-9]+", "-", company).strip("-").lower() or "company"
+    suffix = "pptx" if media_type == PPTX else "xlsx"
+    name = f"{slug}-{what}-{day.isoformat()}.{suffix}"
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{name}"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.get(
+    "/plan-runs/{plan_run_id}/model/download",
+    response_class=Response,
+    responses={
+        200: {"content": {XLSX: {}}, "description": "The financial model"},
+        409: {"description": "The forecast has not been built, or it must run again"},
+    },
+)
+async def download_model(run: PlanRunDep, session: SessionDep) -> Response:
+    """The model as an Excel workbook with live formulas: every case, or the base case alone
+    until the scenarios have run."""
+    try:
+        source = await planning.model_source(session, run)
+        content = await asyncio.to_thread(build_workbook, source)
+    except planning.PlanError as exc:
+        raise _conflict(exc) from exc
+    except WorkbookError as exc:
+        log.warning("model_export_mismatch", plan_run_id=str(run.id), error=str(exc))
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "This plan was computed by an earlier version of the model. Run the forecast again, "
+            "then export it",
+        ) from exc
+    return _attachment(content, XLSX, source.company, "financial-model", source.prepared_on)
 
 
 @router.get(
@@ -362,14 +406,7 @@ async def download_report(run: PlanRunDep, session: SessionDep) -> Response:
     ):
         raise HTTPException(status.HTTP_409_CONFLICT, "The report has not been built")
     deck = Deck.model_validate(current.output["payload"]["deck"])
-    return Response(
-        content=render(deck),
-        media_type=PPTX,
-        headers={
-            "Content-Disposition": f'attachment; filename="{_filename(deck)}"',
-            "Cache-Control": "no-store",
-        },
-    )
+    return _attachment(render(deck), PPTX, deck.company, "board-report", deck.prepared_on)
 
 
 @router.put(

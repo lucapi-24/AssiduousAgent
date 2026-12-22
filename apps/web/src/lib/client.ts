@@ -24,7 +24,7 @@ async function detail(response: Response): Promise<string> {
   return response.statusText || `HTTP ${response.status}`;
 }
 
-export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function request(path: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);
   if (init.body && !(init.body instanceof FormData)) {
     headers.set("Content-Type", "application/json");
@@ -37,7 +37,24 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     throw new ApiError(401, "Your session has expired");
   }
   if (!response.ok) throw new ApiError(response.status, await detail(response));
-  return (await response.json()) as T;
+  return response;
+}
+
+export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+  return (await (await request(path, init)).json()) as T;
+}
+
+/** Save a file the API builds on request, under the name the API gives it. */
+export async function download(path: string): Promise<void> {
+  const response = await request(path);
+  const name = /filename="([^"]+)"/.exec(response.headers.get("content-disposition") ?? "")?.[1];
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name ?? "download";
+  link.click();
+  // Revoked later: some browsers start reading the file after the click returns.
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 export function postJson<T>(path: string, body: unknown, method = "POST"): Promise<T> {

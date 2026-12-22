@@ -6,7 +6,7 @@ report. A person reviews and can override the output of every stage before the n
 
 > **Status:** every stage is implemented end to end (packages, worker, API and web UI):
 > document ingestion, 3-year historicals, drivers, the 5-year forecast with the monthly budget,
-> the base/upside/downside scenarios and the board report (PowerPoint). Design decisions are in
+> the base/upside/downside scenarios, the board report (PowerPoint) and the model in Excel. Design decisions are in
 > `docs/adr/0003-agent-design.md`.
 
 ## Architecture
@@ -276,6 +276,37 @@ uv run python -m agents.report senus.json --plan senus_plan.json --company "Senu
     --out senus_board_report.pptx            # add --no-llm for code-written sentences only
 ```
 
+## The model in Excel
+
+"Export to Excel" on a plan (`GET /plan-runs/{id}/model/download`) gives a CFO the model itself,
+not a print of it: about 5,800 live formulas, so changing a blue input recalculates the three
+cases, their funding need and their runway in Excel. `agents.workbook` builds it from the stored
+outputs of the plan; no model call is involved.
+
+| Sheet | What it holds |
+| --- | --- |
+| Summary | The case selector, the three cases compared, the state of the checks, two charts |
+| Assumptions | Every input per year and case: value, who or what set it, why, and document and page |
+| Historicals | The reviewed statements and key metrics, with the page behind each figure |
+| Forecast, Budget | Five years and twelve months of the case picked in Summary |
+| Base, Upside, Downside | The live model of each case: statements, funding, runway and workings |
+| Checks | Balance, cash and budget checks, the comparison with the reviewed plan, points to review |
+| Sources | The quote and page of every cited fact, and the risks found in the documents |
+
+- **Why live formulas.** A CFO will question a model by changing it. Pasted values would be
+  simpler but turn the file into a report. The upside and downside are formulas on the base case
+  plus their stated change, as in the app, so they follow it.
+- **The spreadsheet cannot drift from the engine.** `workbook/expr.py` builds each formula
+  together with its value, so before the file is sent every line of every period is compared
+  with the plan as stored; one difference above a unit of currency refuses the export. The
+  values are saved in the file too, so it shows numbers in Excel's protected view.
+- **Tested in a real spreadsheet.** A test has LibreOffice recalculate every cell, then types new
+  inputs in the file and expects what the engine gives for the same overrides.
+- **Safe to open.** Text from documents and people is written as text, never as a formula.
+- Until the scenarios have run the file holds the base case; while the forecast is out of date it
+  cannot be exported. Changes made in Excel stay in the file: the plan changes through the app,
+  where each one is recorded with its reason.
+
 ## Web app
 
 The Next.js app is a thin backend-for-frontend over the API:
@@ -298,7 +329,8 @@ The Next.js app is a thin backend-for-frontend over the API:
   report (a preview of every slide, "Download PowerPoint", and the words of the slides to
   rewrite, each marked as written by the model, by code or in review). A stage is approved from the banner; failed checks have to be accepted
   explicitly; a failed or stale stage has a "Run again" button, and a stage that is next but has
-  not run (approved before it existed) has "Run this stage".
+  not run (approved before it existed) has "Run this stage". "Export to Excel" is at the top of
+  every plan.
 
 ## Accounts and sign-up
 
@@ -416,6 +448,6 @@ To be documented as the project progresses (tools used, prompts, how outputs wer
 Automatic checks: every extracted number is found on its cited page; statement subtotals tie;
 the balance sheet balances; cash reconciles within the year and across years; balance sheet cash
 equals cash flow closing cash; the forecast ties in every year and budget month and the budget
-adds up to the first forecast year; every driver cites at least one verified fact (or, for an
+adds up to the first forecast year; the Excel model reproduces the plan line by line; every driver cites at least one verified fact (or, for an
 override, a person's reason). Plugs, derived lines, conflicting sources and missing years are
 listed for review rather than hidden.

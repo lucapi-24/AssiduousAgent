@@ -24,6 +24,7 @@ dev = [
   "hypothesis>=6.120",
   "httpx>=0.28",
   "pre-commit>=4.0",
+  "openpyxl>=3.1",  # reads the exported workbook back in tests
   "anthropic>=2.19",  # optional provider SDK, so its code is type-checked and tested
 ]
 
@@ -53,7 +54,7 @@ mypy_path = ["apps/api/src", "packages/fin_engine/src", "packages/agents/src", "
 explicit_package_bases = true
 
 [[tool.mypy.overrides]]
-module = ["arq.*", "pytesseract.*", "pdfplumber.*", "pypdfium2.*"]
+module = ["arq.*", "pytesseract.*", "pdfplumber.*", "pypdfium2.*", "xlsxwriter.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

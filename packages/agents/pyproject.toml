@@ -10,6 +10,7 @@ dependencies = [
     "google-genai>=2.8",
     "httpx>=0.28",  # transport of google-genai; its timeout errors are retried
     "python-pptx>=1.0",
+    "xlsxwriter>=3.2",
 ]
 
 [project.optional-dependencies]

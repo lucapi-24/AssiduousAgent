@@ -23,6 +23,7 @@ import type {
 
 import { AgentActivity } from "./agent-activity";
 import { DriversView } from "./drivers-view";
+import { ExportModel } from "./export-model";
 import { ForecastView } from "./forecast-view";
 import { HistoricalsView, type HistoricalOverride } from "./historicals-view";
 import { PipelineSteps } from "./pipeline-steps";
@@ -105,13 +106,16 @@ export function PlanView() {
 
   return (
     <>
-      <header>
-        <p className="text-sm font-semibold text-zinc-600">
-          5-year plan · started {new Date(run.created_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}
-        </p>
-        <h1 className="text-3xl font-extrabold tracking-tight">
-          {PIPELINE_STAGES.find((s) => s.id === shown)?.label}
-        </h1>
+      <header className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <p className="text-sm font-semibold text-zinc-600">
+            5-year plan · started {new Date(run.created_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}
+          </p>
+          <h1 className="text-3xl font-extrabold tracking-tight">
+            {PIPELINE_STAGES.find((s) => s.id === shown)?.label}
+          </h1>
+        </div>
+        <ExportModel run={run} />
       </header>
       {run.archived_at && (
         <div className="flex flex-wrap items-center gap-3 rounded-lg bg-amber-50 px-4 py-2 text-sm text-amber-900">

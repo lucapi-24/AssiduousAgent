@@ -38,6 +38,7 @@ from agents.report.content import document_label
 from agents.report.stage import Section
 from agents.scenarios import run_stage as run_scenarios
 from agents.scenarios import stage_output as scenarios_output
+from agents.workbook import ModelSource, base_case, cases_from_scenarios
 from assiduous_api.models import (
     AgentEvent,
     Assumption,
@@ -194,22 +195,100 @@ async def approved_plan(session: AsyncSession, run: PlanRun) -> ApprovedPlan:
         outputs[stage] = attempt.output["payload"]
     company = await session.get(Company, run.company_id)
     assert company is not None  # noqa: S101 - foreign key
-    documents = await session.scalars(select(Document).where(Document.company_id == run.company_id))
     return ApprovedPlan(
         company=company.name,
         historicals=outputs[StageName.HISTORICALS],
         assumptions=outputs[StageName.ASSUMPTIONS],
         scenarios=outputs[StageName.SCENARIOS],
         prepared_on=datetime.now(UTC).date(),
-        documents={
-            str(d.id): document_label(
-                None if d.document_type is None else d.document_type.value,
-                _document_period_end(d),
-                d.filename,
-            )
-            for d in documents
-        },
+        documents=await _document_names(session, run.company_id),
     )
+
+
+async def _document_names(session: AsyncSession, company_id: UUID) -> dict[str, str]:
+    """Document id → the name a reader knows it by ("Annual report FY2026")."""
+    documents = await session.scalars(select(Document).where(Document.company_id == company_id))
+    return {
+        str(d.id): document_label(
+            None if d.document_type is None else d.document_type.value,
+            _document_period_end(d),
+            d.filename,
+        )
+        for d in documents
+    }
+
+
+# --- Excel model -----------------------------------------------------------------------------
+
+
+READY = frozenset({RunStatus.AWAITING_REVIEW, RunStatus.APPROVED})
+
+
+async def model_source(session: AsyncSession, run: PlanRun) -> ModelSource:
+    """What the Excel model is built from: the three cases, or the base until they have run."""
+    latest = await latest_attempts(session, run.id)
+
+    def output(stage: StageName) -> dict[str, Any] | None:
+        attempt = latest.get(stage)
+        if attempt is None or attempt.status not in READY or not attempt.output:
+            return None
+        payload: dict[str, Any] = attempt.output["payload"]
+        return payload
+
+    historicals, assumptions = output(StageName.HISTORICALS), output(StageName.ASSUMPTIONS)
+    scenarios, forecast = output(StageName.SCENARIOS), output(StageName.FORECAST)
+    if historicals is None or assumptions is None or forecast is None:
+        msg = "The model can be exported once the forecast is up to date"
+        raise PlanError(msg)
+    company = await session.get(Company, run.company_id)
+    assert company is not None  # noqa: S101 - foreign key
+    users = await session.scalars(
+        select(User).where(User.organisation_id == company.organisation_id)
+    )
+    return ModelSource(
+        company=company.name,
+        prepared_on=datetime.now(UTC).date(),
+        historicals=historicals,
+        assumptions={
+            **assumptions,
+            "drivers": await _reviewed_drivers(
+                session, latest[StageName.ASSUMPTIONS].id, assumptions["drivers"]
+            ),
+        },
+        cases=cases_from_scenarios(scenarios) if scenarios else base_case(forecast),
+        documents=await _document_names(session, run.company_id),
+        people={str(u.id): u.full_name or u.email for u in users},
+    )
+
+
+async def _reviewed_drivers(
+    session: AsyncSession, stage_run_id: UUID, drivers: Sequence[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """The stage's drivers with the changes people made while reviewing them."""
+    rows = await session.execute(
+        select(Assumption.driver, AssumptionOverride)
+        .join(AssumptionOverride, AssumptionOverride.assumption_id == Assumption.id)
+        .where(Assumption.stage_run_id == stage_run_id, Assumption.scenario == Scenario.BASE)
+        .order_by(AssumptionOverride.created_at)
+    )
+    changed: dict[str, AssumptionOverride] = {}
+    for row in rows:
+        changed[row.driver] = row.AssumptionOverride  # the last change wins
+    return [
+        d
+        if (change := changed.get(d["key"])) is None
+        else {
+            **d,
+            "value": str(change.new_value),
+            "method": Method.OVERRIDE.value,
+            "override": {
+                "value": str(change.new_value),
+                "reason": change.reason,
+                "author": str(change.user_id or "unknown"),
+            },
+        }
+        for d in drivers
+    ]
 
 
 # --- Run state -------------------------------------------------------------------------------
