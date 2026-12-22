@@ -32,13 +32,7 @@ import { Button, Card, ErrorText, Muted, StatusBadge } from "./ui";
 import { usePoll } from "./use-poll";
 
 const WORKING = new Set(["pending", "running"]);
-const TABS = [
-  "historicals",
-  "assumptions",
-  "forecast",
-  "scenarios",
-  "report",
-] as const;
+const TABS = ["historicals", "assumptions", "forecast", "scenarios", "report"] as const;
 type Tab = (typeof TABS)[number];
 
 interface PlanData {
@@ -54,8 +48,7 @@ export function PlanView() {
   // The open section lives in the address, so the sidebar and a shared link agree on it.
   const requested = search.get("stage");
   const tab: Tab | null = TABS.find((id) => id === requested) ?? null;
-  const setTab = (id: Tab) =>
-    router.replace(`/plans/${planId}?stage=${id}`, { scroll: false });
+  const setTab = (id: Tab) => router.replace(`/plans/${planId}?stage=${id}`, { scroll: false });
   const [actionError, setActionError] = useState<string | null>(null);
 
   const { data, error, refresh } = usePoll<PlanData>(
@@ -89,28 +82,18 @@ export function PlanView() {
   if (!data) return <Muted>Loading…</Muted>;
   const { run, documents, drivers } = data;
   const stage = (id: StageId) => run.stages.find((s) => s.stage === id);
-  const statuses = Object.fromEntries(
-    run.stages.map((s) => [s.stage, s.status]),
-  );
+  const statuses = Object.fromEntries(run.stages.map((s) => [s.stage, s.status]));
   // A stage that is next but has not run yet (e.g. approved before it existed) can be started.
   const waiting = (id: StageId) =>
     !stage(id) && run.current_stage === id && run.status === "pending";
   const shown: Tab =
-    tab ??
-    [...TABS].reverse().find((id) => stage(id) || waiting(id)) ??
-    "historicals";
+    tab ?? [...TABS].reverse().find((id) => stage(id) || waiting(id)) ?? "historicals";
   const current = stage(shown);
 
   const overrideHistorical = (o: HistoricalOverride) =>
     act(() => postJson(`/plan-runs/${planId}/historicals/overrides`, o));
   const overrideDriver = (driver: string, value: string, reason: string) =>
-    act(() =>
-      postJson(
-        `/plan-runs/${planId}/drivers/${driver}`,
-        { value, reason },
-        "PUT",
-      ),
-    );
+    act(() => postJson(`/plan-runs/${planId}/drivers/${driver}`, { value, reason }, "PUT"));
   const overrideForecast = (o: ForecastOverride) =>
     act(() => postJson(`/plan-runs/${planId}/forecast/overrides`, o));
   const overrideScenario = (o: ScenarioOverride) =>
@@ -124,11 +107,7 @@ export function PlanView() {
     <>
       <header>
         <p className="text-sm font-semibold text-zinc-600">
-          5-year plan · started{" "}
-          {new Date(run.created_at).toLocaleString([], {
-            dateStyle: "medium",
-            timeStyle: "short",
-          })}
+          5-year plan · started {new Date(run.created_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}
         </p>
         <h1 className="text-3xl font-extrabold tracking-tight">
           {PIPELINE_STAGES.find((s) => s.id === shown)?.label}
@@ -136,41 +115,24 @@ export function PlanView() {
       </header>
       {run.archived_at && (
         <div className="flex flex-wrap items-center gap-3 rounded-lg bg-amber-50 px-4 py-2 text-sm text-amber-900">
-          <span>
-            This plan is archived: it is kept, but hidden from the
-            company&apos;s plans.
-          </span>
+          <span>This plan is archived: it is kept, but hidden from the company&apos;s plans.</span>
           <Button
             variant="secondary"
             onClick={() =>
-              act(() =>
-                postJson(
-                  `/plan-runs/${planId}/archived`,
-                  { archived: false },
-                  "PUT",
-                ),
-              ).catch(() => undefined)
+              act(() => postJson(`/plan-runs/${planId}/archived`, { archived: false }, "PUT")).catch(
+                () => undefined,
+              )
             }
           >
             Restore
           </Button>
         </div>
       )}
-      <PipelineSteps
-        statuses={{ ingestion: "processed", ...statuses }}
-        current={run.current_stage}
-      />
+      <PipelineSteps statuses={{ ingestion: "processed", ...statuses }} current={run.current_stage} />
       <ErrorText error={actionError} />
-      <ApproveBar
-        run={run}
-        onApprove={(accept) =>
-          act(() =>
-            postJson(`/plan-runs/${planId}/approve`, {
-              accept_failed_checks: accept,
-            }),
-          )
-        }
-      />
+      <ApproveBar run={run} onApprove={(accept) =>
+        act(() => postJson(`/plan-runs/${planId}/approve`, { accept_failed_checks: accept }))
+      } />
 
       <div role="tablist" className="flex flex-wrap gap-1 border-b border-line">
         {TABS.map((id) => (
@@ -206,12 +168,8 @@ export function PlanView() {
         />
       ) : waiting(shown) ? (
         <div className="flex items-center gap-3">
-          <Muted>
-            The previous stage is approved; this one has not run yet.
-          </Muted>
-          <Button onClick={() => rerun(shown).catch(() => undefined)}>
-            Run this stage
-          </Button>
+          <Muted>The previous stage is approved; this one has not run yet.</Muted>
+          <Button onClick={() => rerun(shown).catch(() => undefined)}>Run this stage</Button>
         </div>
       ) : (
         <Muted>This stage has not run yet.</Muted>
@@ -232,8 +190,7 @@ function ApproveBar({
   const current = run.stages.find((s) => s.stage === run.current_stage);
   if (!current || current.status !== "awaiting_review") return null;
   const failed = (current.checks ?? []).filter((c) => !c.passed).length;
-  const label =
-    PIPELINE_STAGES.find((s) => s.id === current.stage)?.label ?? current.stage;
+  const label = PIPELINE_STAGES.find((s) => s.id === current.stage)?.label ?? current.stage;
   return (
     <section
       aria-label="Your next step"
@@ -243,9 +200,7 @@ function ApproveBar({
         <span className="block text-[11px] font-extrabold tracking-[0.08em] text-brand uppercase">
           Your next step
         </span>
-        <span className="block text-base font-bold">
-          Review the {label.toLowerCase()}
-        </span>
+        <span className="block text-base font-bold">Review the {label.toLowerCase()}</span>
         <span className="text-zinc-700">
           {current.stage === "report"
             ? "Approving it completes the plan."
@@ -254,11 +209,7 @@ function ApproveBar({
       </span>
       {failed > 0 && (
         <label className="flex items-center gap-2 font-semibold text-red-700">
-          <input
-            type="checkbox"
-            checked={accept}
-            onChange={(e) => setAccept(e.target.checked)}
-          />
+          <input type="checkbox" checked={accept} onChange={(e) => setAccept(e.target.checked)} />
           Approve with {failed} failed check{failed > 1 ? "s" : ""}
         </label>
       )}
@@ -298,18 +249,13 @@ function StagePanel({
   documents: Record<string, string>;
   drivers: Driver[];
   onOverrideHistorical: (o: HistoricalOverride) => Promise<void>;
-  onOverrideDriver: (
-    driver: string,
-    value: string,
-    reason: string,
-  ) => Promise<void>;
+  onOverrideDriver: (driver: string, value: string, reason: string) => Promise<void>;
   onOverrideForecast: (override: ForecastOverride) => Promise<void>;
   onOverrideScenario: (override: ScenarioOverride) => Promise<void>;
   onEditReport: (edit: NarrativeEdit) => Promise<void>;
   onRerun: () => Promise<void>;
 }) {
-  const editable =
-    stageRun.status === "awaiting_review" || stageRun.status === "approved";
+  const editable = stageRun.status === "awaiting_review" || stageRun.status === "approved";
   const payload = stageRun.output?.payload;
   return (
     <>
@@ -334,26 +280,16 @@ function StagePanel({
                 : "This attempt failed."}{" "}
               Run it again once the earlier stage is approved.
             </span>
-            <Button
-              variant="secondary"
-              onClick={() => onRerun().catch(() => undefined)}
-            >
+            <Button variant="secondary" onClick={() => onRerun().catch(() => undefined)}>
               Run again
             </Button>
           </div>
         )}
         {stageRun.stage === "report" &&
-          (stageRun.status === "awaiting_review" ||
-            stageRun.status === "approved") && (
+          (stageRun.status === "awaiting_review" || stageRun.status === "approved") && (
             <div className="mb-3 flex flex-wrap items-center gap-3 text-sm">
-              <Muted>
-                Built from the plan as approved; regenerate to pick up changes
-                to the report.
-              </Muted>
-              <Button
-                variant="secondary"
-                onClick={() => onRerun().catch(() => undefined)}
-              >
+              <Muted>Built from the plan as approved; regenerate to pick up changes.</Muted>
+              <Button variant="secondary" onClick={() => onRerun().catch(() => undefined)}>
                 Regenerate report
               </Button>
             </div>

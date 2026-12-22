@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { ReportPayload } from "@/lib/types";
 
-import { ReportView } from "./report-view";
+import { axisTicks, ReportView } from "./report-view";
 
 function payload(): ReportPayload {
   return {
@@ -83,6 +83,14 @@ describe("ReportView", () => {
     expect(within(slides[1]).getByRole("rowheader", { name: "Funding need (peak)" })).toBeInTheDocument();
     expect(screen.getByText(/Summary points: written by the model/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Save words" })).not.toBeInTheDocument();
+    // The chart has a labelled value axis.
+    const chart = within(slides[0]).getByRole("img", { name: "Revenue and new funding (€k)" });
+    expect(within(chart).getByText("1,000")).toBeInTheDocument();
+  });
+
+  it("picks round axis steps that include zero", () => {
+    expect(axisTicks(0, 15.84)).toEqual([0, 5, 10, 15, 20]);
+    expect(axisTicks(-3.76, 2.41)).toEqual([-4, -2, 0, 2, 4]);
   });
 
   it("sends only the sections a person changed, one point per line", async () => {

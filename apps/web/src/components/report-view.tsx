@@ -96,6 +96,17 @@ function Origins({ origins }: { origins: Record<ReportSection, NarrativeOrigin> 
 }
 
 function SlidePreview({ slide, number, total }: { slide: DeckSlide; number: number; total: number }) {
+  const chartBeside = slide.chart !== null && slide.layout !== "side_by_side" && slide.bullets.length > 0;
+  const points = slide.bullets.length > 0 && (
+    <section aria-label={slide.bullets_title || "Points"}>
+      {slide.bullets_title && <h4 className="mb-1 text-sm font-semibold">{slide.bullets_title}</h4>}
+      <ul className="flex list-disc flex-col gap-1 pl-5 text-sm">
+        {slide.bullets.map((b, i) => (
+          <li key={i}>{b}</li>
+        ))}
+      </ul>
+    </section>
+  );
   return (
     <article
       aria-label={`Slide ${number}: ${slide.title}`}
@@ -142,23 +153,14 @@ function SlidePreview({ slide, number, total }: { slide: DeckSlide; number: numb
           {slide.chart && slide.bullets.length === 0 && <MiniChart chart={slide.chart} />}
         </>
       )}
-      <div className="grid gap-4 md:grid-cols-[3fr_2fr]">
-        {slide.chart && slide.layout !== "side_by_side" && slide.bullets.length > 0 ? (
+      {slide.chart && chartBeside ? (
+        <div className="grid gap-4 md:grid-cols-[3fr_2fr]">
           <MiniChart chart={slide.chart} />
-        ) : (
-          <span />
-        )}
-        {slide.bullets.length > 0 && (
-          <section aria-label={slide.bullets_title || "Points"}>
-            {slide.bullets_title && <h4 className="mb-1 text-sm font-semibold">{slide.bullets_title}</h4>}
-            <ul className="flex list-disc flex-col gap-1 pl-5 text-sm">
-              {slide.bullets.map((b, i) => (
-                <li key={i}>{b}</li>
-              ))}
-            </ul>
-          </section>
-        )}
-      </div>
+          {points}
+        </div>
+      ) : (
+        points
+      )}
       {slide.footnote && <p className="text-xs text-zinc-500">{slide.footnote}</p>}
     </article>
   );
@@ -212,10 +214,11 @@ const SERIES_COLOURS = ["#1e3a5f", "#0f766e", "#b91c1c"];
 export function MiniChart({ chart }: { chart: DeckChart }) {
   const width = 480;
   const height = 200;
-  const pad = { top: 10, right: 10, bottom: 24, left: 10 };
+  const pad = { top: 10, right: 10, bottom: 24, left: 44 };
   const values = chart.series.flatMap((s) => s.values).filter((v): v is number => v !== null);
-  const max = Math.max(0, ...values);
-  const min = Math.min(0, ...values);
+  const ticks = axisTicks(Math.min(0, ...values), Math.max(0, ...values));
+  const min = ticks[0];
+  const max = ticks[ticks.length - 1];
   const span = max - min || 1;
   const y = (v: number) => pad.top + ((max - v) / span) * (height - pad.top - pad.bottom);
   const n = chart.categories.length;
@@ -225,6 +228,14 @@ export function MiniChart({ chart }: { chart: DeckChart }) {
     <figure className="flex flex-col gap-1">
       <figcaption className="text-sm font-semibold">{chart.title}</figcaption>
       <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={chart.title} className="max-h-56 w-full">
+        {ticks.map((t) => (
+          <g key={t}>
+            <line x1={pad.left} x2={width - pad.right} y1={y(t)} y2={y(t)} stroke="#e5e7eb" />
+            <text x={pad.left - 6} y={y(t) + 4} textAnchor="end" fontSize={11} fill="#6b7280">
+              {formatTick(t)}
+            </text>
+          </g>
+        ))}
         <line x1={pad.left} x2={width - pad.right} y1={y(0)} y2={y(0)} stroke="#9ca3af" />
         {chart.kind === "columns"
           ? chart.series.map((s, si) => {
@@ -238,21 +249,31 @@ export function MiniChart({ chart }: { chart: DeckChart }) {
                     width={barWidth}
                     height={Math.abs(y(v) - y(0))}
                     fill={SERIES_COLOURS[si % SERIES_COLOURS.length]}
-                  />
+                  >
+                    <title>{`${s.name} ${chart.categories[i]}: ${formatTick(v)}`}</title>
+                  </rect>
                 ),
               );
             })
           : chart.series.map((s, si) => (
-              <polyline
-                key={si}
-                fill="none"
-                strokeWidth={2}
-                stroke={SERIES_COLOURS[si % SERIES_COLOURS.length]}
-                points={s.values
-                  .map((v, i) => (v === null ? null : `${x(i)},${y(v)}`))
-                  .filter(Boolean)
-                  .join(" ")}
-              />
+              <g key={si} fill={SERIES_COLOURS[si % SERIES_COLOURS.length]}>
+                <polyline
+                  fill="none"
+                  strokeWidth={2}
+                  stroke={SERIES_COLOURS[si % SERIES_COLOURS.length]}
+                  points={s.values
+                    .map((v, i) => (v === null ? null : `${x(i)},${y(v)}`))
+                    .filter(Boolean)
+                    .join(" ")}
+                />
+                {s.values.map((v, i) =>
+                  v === null ? null : (
+                    <circle key={i} cx={x(i)} cy={y(v)} r={3}>
+                      <title>{`${s.name} ${chart.categories[i]}: ${formatTick(v)}`}</title>
+                    </circle>
+                  ),
+                )}
+              </g>
             ))}
         {chart.categories.map((c, i) => (
           <text key={c} x={x(i)} y={height - 6} textAnchor="middle" fontSize={11} fill="#6b7280">
@@ -275,6 +296,25 @@ export function MiniChart({ chart }: { chart: DeckChart }) {
     </figure>
   );
 }
+
+/** Round axis steps (1, 2 or 5 times a power of ten) covering the data, zero included. */
+export function axisTicks(low: number, high: number, target = 5): number[] {
+  if (low === high) return [low, low + 1];
+  const raw = (high - low) / target;
+  const power = 10 ** Math.floor(Math.log10(raw));
+  const step = ([1, 2, 5, 10].find((m) => m * power >= raw) ?? 10) * power;
+  const ticks: number[] = [];
+  let t = Math.floor(low / step) * step;
+  for (;;) {
+    ticks.push(Math.round(t / step) * step);
+    if (t >= high - step * 1e-9) break;
+    t += step;
+  }
+  return ticks;
+}
+
+const formatTick = (v: number) =>
+  v.toLocaleString("en-GB", { maximumFractionDigits: Math.abs(v) < 10 ? 1 : 0 });
 
 const lines = (text: string) =>
   text
