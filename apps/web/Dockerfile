@@ -15,7 +15,9 @@ FROM deps AS build
 COPY apps/web apps/web
 ENV NEXT_TELEMETRY_DISABLED=1
 # sharp only serves next/image optimisation, which is off (images.unoptimized): drop it.
-RUN pnpm --filter web build \
+# git does not keep empty folders: without static files, public/ is missing in a fresh clone.
+RUN mkdir -p apps/web/public \
+    && pnpm --filter web build \
     && rm -rf apps/web/.next/standalone/node_modules/.pnpm/sharp@* \
               apps/web/.next/standalone/node_modules/.pnpm/@img+*
 
