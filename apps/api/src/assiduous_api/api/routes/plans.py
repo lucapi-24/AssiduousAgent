@@ -413,12 +413,12 @@ def _attachment(content: bytes, media_type: str, company: str, what: str, day: d
     response_class=Response,
     responses={
         200: {"content": {XLSX: {}}, "description": "The financial model"},
-        409: {"description": "The forecast has not been built, or it must run again"},
+        409: {"description": "The scenarios are not approved, or must run again"},
     },
 )
 async def download_model(run: PlanRunDep, session: SessionDep, gate: HeavyGate) -> Response:
-    """The model as an Excel workbook with live formulas: every case, or the base case alone
-    until the scenarios have run."""
+    """The model as an Excel workbook with live formulas, once the plan is approved up to
+    its scenarios."""
     try:
         source = await planning.model_source(session, run)
         await session.commit()  # frees the connection while the file is built

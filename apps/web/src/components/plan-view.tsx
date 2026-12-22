@@ -113,6 +113,16 @@ export function PlanView() {
     act(() => postJson(`/plan-runs/${planId}/forecast/overrides`, { ...o, ...seen }));
   const overrideScenario = (o: ScenarioOverride) =>
     act(() => postJson(`/plan-runs/${planId}/scenarios/overrides`, { ...o, ...seen }));
+  // Approving a stage starts the next one: open it, whichever section was on screen.
+  const approve = async (accept: boolean) => {
+    let next: StageId | undefined;
+    await act(async () => {
+      const body = { accept_failed_checks: accept, ...seen };
+      next = (await postJson<PlanRunDetail>(`/plan-runs/${planId}/approve`, body)).current_stage;
+    });
+    const opened = TABS.find((id) => id === next);
+    if (opened) setTab(opened);
+  };
   const editReport = (edit: NarrativeEdit) =>
     act(() => postJson(`/plan-runs/${planId}/report/narrative`, { ...edit, ...seen }, "PUT"));
   const rerun = (id: StageId) =>
@@ -148,9 +158,7 @@ export function PlanView() {
       )}
       <PipelineSteps statuses={{ ingestion: "processed", ...statuses }} current={run.current_stage} />
       <ErrorText error={actionError} />
-      <ApproveBar run={run} onApprove={(accept) =>
-        act(() => postJson(`/plan-runs/${planId}/approve`, { accept_failed_checks: accept, ...seen }))
-      } />
+      <ApproveBar run={run} onApprove={approve} />
 
       <div role="tablist" className="flex flex-wrap gap-1 border-b border-line">
         {TABS.map((id) => (

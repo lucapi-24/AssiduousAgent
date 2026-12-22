@@ -3,14 +3,16 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const api = vi.fn();
 const postJson = vi.fn();
+const replace = vi.fn();
+let address = "";
 vi.mock("@/lib/client", () => ({
   api: (...args: unknown[]) => api(...args),
   postJson: (...args: unknown[]) => postJson(...args),
 }));
 vi.mock("next/navigation", () => ({
   useParams: () => ({ planId: "p1" }),
-  useRouter: () => ({ replace: vi.fn() }),
-  useSearchParams: () => new URLSearchParams(),
+  useRouter: () => ({ replace }),
+  useSearchParams: () => new URLSearchParams(address),
 }));
 
 import { PlanView } from "./plan-view";
@@ -36,6 +38,8 @@ beforeEach(() => {
     return [];
   });
   postJson.mockReset();
+  replace.mockReset();
+  address = "";
 });
 afterEach(() => vi.useRealTimers());
 
@@ -67,5 +71,28 @@ it("approves the version on screen, and shows the current plan when it had moved
     seen_version: 3,
   });
   expect(screen.getByText(/Someone else/)).toBeInTheDocument();
+  expect(replace).not.toHaveBeenCalled();
   expect(fullLoads()).toBe(2);
+});
+
+it.each([
+  ["historicals", "assumptions"],
+  ["assumptions", "forecast"],
+  ["forecast", "scenarios"],
+  ["scenarios", "report"],
+  ["report", "report"],
+])("approving the %s opens the %s, even from a link to a section", async (approved, next) => {
+  address = `stage=${approved}`;
+  now = { ...plan("awaiting_review", 3), current_stage: approved };
+  api.mockImplementation(async (path: string) =>
+    path === "/plan-runs/p1"
+      ? { ...now, stages: [{ ...stage("awaiting_review"), stage: approved }] }
+      : [],
+  );
+  postJson.mockResolvedValue({ current_stage: next });
+  render(<PlanView />);
+  await tick(0);
+  fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+  await tick(0);
+  expect(replace).toHaveBeenLastCalledWith(`/plans/p1?stage=${next}`, { scroll: false });
 });

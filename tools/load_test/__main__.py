@@ -162,7 +162,7 @@ class Person:
         self.out.problems += failed
         run = (await self.call("start", "POST", f"/companies/{self.company}/plan-runs")).json()
         path = f"/plan-runs/{run['id']}"
-        for _ in range(3):
+        for _ in range(5):
             state = run
             while state["status"] in BUSY:
                 await asyncio.sleep(2.5)
@@ -171,7 +171,7 @@ class Person:
                 self.out.problems.append(f"plan {state['status']} at {state['current_stage']}")
                 return
             run = (await self.call("plan", "GET", path)).json()
-            if run["current_stage"] == "forecast":
+            if run["current_stage"] == "report":  # the scenarios are approved
                 break
             body = {"seen_version": run["version"], "accept_failed_checks": True}
             run = (await self.call("approve", "POST", f"{path}/approve", json=body)).json()

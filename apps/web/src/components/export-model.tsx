@@ -8,25 +8,24 @@ import type { PlanRunDetail, StageId } from "@/lib/types";
 import { DownloadIcon } from "./icons";
 import { Button, ErrorText } from "./ui";
 
-const READY = new Set(["awaiting_review", "approved"]);
+// What the workbook holds; the report is not part of the model.
+const MODEL_STAGES: StageId[] = ["historicals", "assumptions", "forecast", "scenarios"];
 
 /** Downloads the plan's model as an Excel workbook with live formulas. */
 export function ExportModel({ run }: { run: PlanRunDetail }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const ready = (id: StageId) =>
-    READY.has(run.stages.find((s) => s.stage === id)?.status ?? "");
-  const forecast = ready("forecast");
-  const contents = !forecast
-    ? "Available once the forecast has run"
-    : ready("scenarios")
-      ? "Three cases, live formulas"
-      : "Base case, live formulas";
+  const approved = MODEL_STAGES.every(
+    (id) => run.stages.find((s) => s.stage === id)?.status === "approved",
+  );
+  const contents = approved
+    ? "Three cases, live formulas"
+    : "Available once the scenarios are approved";
   return (
     <div className="flex flex-col items-end gap-1">
       <Button
         variant="secondary"
-        disabled={!forecast || busy}
+        disabled={!approved || busy}
         onClick={async () => {
           setBusy(true);
           setError(null);

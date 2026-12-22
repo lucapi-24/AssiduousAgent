@@ -38,7 +38,7 @@ from agents.report.content import document_label
 from agents.report.stage import Section
 from agents.scenarios import run_stage as run_scenarios
 from agents.scenarios import stage_output as scenarios_output
-from agents.workbook import ModelSource, base_case, cases_from_scenarios
+from agents.workbook import ModelSource, cases_from_scenarios
 from assiduous_api.models import (
     AgentEvent,
     Assumption,
@@ -221,25 +221,20 @@ async def _document_names(session: AsyncSession, company_id: UUID) -> dict[str, 
 # --- Excel model -----------------------------------------------------------------------------
 
 
-READY = frozenset({RunStatus.AWAITING_REVIEW, RunStatus.APPROVED})
-
-
 async def model_source(session: AsyncSession, run: PlanRun) -> ModelSource:
-    """What the Excel model is built from: the three cases, or the base until they have run."""
+    """What the Excel model is built from: the approved plan, with its three cases.
+
+    The report is not part of the model, so it does not have to be approved.
+    """
     latest = await latest_attempts(session, run.id)
-
-    def output(stage: StageName) -> dict[str, Any] | None:
+    outputs: dict[StageName, dict[str, Any]] = {}
+    for stage in PIPELINE[PIPELINE.index(StageName.HISTORICALS) : PIPELINE.index(StageName.REPORT)]:
         attempt = latest.get(stage)
-        if attempt is None or attempt.status not in READY or not attempt.output:
-            return None
-        payload: dict[str, Any] = attempt.output["payload"]
-        return payload
-
-    historicals, assumptions = output(StageName.HISTORICALS), output(StageName.ASSUMPTIONS)
-    scenarios, forecast = output(StageName.SCENARIOS), output(StageName.FORECAST)
-    if historicals is None or assumptions is None or forecast is None:
-        msg = "The model can be exported once the forecast is up to date"
-        raise PlanError(msg)
+        if attempt is None or attempt.status is not RunStatus.APPROVED or not attempt.output:
+            msg = f"Approve the {stage.value} before exporting the model"
+            raise PlanError(msg)
+        outputs[stage] = attempt.output["payload"]
+    assumptions = outputs[StageName.ASSUMPTIONS]
     company = await session.get(Company, run.company_id)
     assert company is not None  # noqa: S101 - foreign key
     users = await session.scalars(
@@ -248,14 +243,14 @@ async def model_source(session: AsyncSession, run: PlanRun) -> ModelSource:
     return ModelSource(
         company=company.name,
         prepared_on=datetime.now(UTC).date(),
-        historicals=historicals,
+        historicals=outputs[StageName.HISTORICALS],
         assumptions={
             **assumptions,
             "drivers": await _reviewed_drivers(
                 session, latest[StageName.ASSUMPTIONS].id, assumptions["drivers"]
             ),
         },
-        cases=cases_from_scenarios(scenarios) if scenarios else base_case(forecast),
+        cases=cases_from_scenarios(outputs[StageName.SCENARIOS]),
         documents=await _document_names(session, run.company_id),
         people={str(u.id): u.full_name or u.email for u in users},
     )

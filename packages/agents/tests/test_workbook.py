@@ -23,7 +23,7 @@ from agents.historicals import stage_output as historicals_output
 from agents.ingestion.schemas import CanonicalKey, Statement
 from agents.scenarios import build as build_scenarios
 from agents.scenarios import stage_output as scenarios_output
-from agents.workbook import ModelSource, WorkbookError, base_case, build, cases_from_scenarios
+from agents.workbook import ModelSource, WorkbookError, build, cases_from_scenarios
 from agents.workbook.source import label
 from fin_engine import DriverKey, Line, Override, Target
 from fin_engine.forecast import FLine, Input
@@ -178,14 +178,6 @@ def test_forecast_is_made_of_formulas_and_assumptions_cite_their_page(plan: Plan
         _find(formulas, "Assumptions", "Revenue growth", nth=1), 3
     )
     assert str(upside.value).startswith("=MAX(")  # follows the base case
-
-
-def test_base_case_alone_before_the_scenarios_run(plan: Plan) -> None:
-    full = plan.source()
-    source = replace(full, cases=base_case(full.base.forecast))
-    book = _open(build(source))
-    assert "Base" in book.sheetnames
-    assert "Upside" not in book.sheetnames
 
 
 @pytest.mark.parametrize(

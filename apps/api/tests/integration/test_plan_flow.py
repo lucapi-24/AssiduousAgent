@@ -321,6 +321,12 @@ async def _scenarios(
     assert float(cases["downside"]["summary"]["equity_raised"]) == 0
     assert float(cases["base"]["summary"]["peak_debt"]) == 0
 
+    # The model can be exported once the scenarios are approved, and not before.
+    early = await client.get(f"/plan-runs/{run_id}/model/download", headers=headers)
+    assert early.status_code == 409
+    assert early.json()["detail"] == "Approve the scenarios before exporting the model"
+    approved = await client.post(f"/plan-runs/{run_id}/approve", json={}, headers=headers)
+    assert approved.json()["current_stage"] == "report"
     model = await _model(client, headers, run_id)
     assert {"Base", "Upside", "Downside"} <= set(model.sheetnames)
     reasons = [str(c.value) for c in model["Assumptions"]["I"] if c.value]
@@ -338,9 +344,6 @@ async def _scenarios(
     pending = await client.get(f"/plan-runs/{run_id}/model/download", headers=headers)
     assert pending.status_code == 409  # never a model of figures that are being replaced
     await _run_queued(queue, sessionmaker)
-    model = await _model(client, headers, run_id)  # the base case is up to date again
-    assert "Base" in model.sheetnames
-    assert "Downside" not in model.sheetnames
 
 
 async def _model(client: httpx.AsyncClient, headers: dict[str, str], run_id: str) -> Workbook:
@@ -396,7 +399,7 @@ async def _report(
     )
     assert edited.status_code == 200
     report = _stage(edited.json(), "report")
-    assert report["attempt"] == 2
+    assert report["attempt"] == 3  # the first went stale with the scenarios
     assert report["status"] == "awaiting_review"
     narrative = report["output"]["payload"]["narrative"]
     assert narrative["origins"]["headline"] == "edited"

@@ -6,6 +6,7 @@ summary), one live model per case, Checks and Sources.
 
 import re
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from decimal import Decimal
 from io import BytesIO
 from typing import Any
@@ -28,13 +29,22 @@ from agents.workbook.expr import (
 )
 from agents.workbook.model import STATEMENTS, TOTALS, CaseSheet, outcome, worst_difference
 from agents.workbook.sheet import (
-    HEADER,
-    HEADER_RIGHT,
+    BRAND,
+    CASE_COLOURS,
+    GOOD,
+    HAIRLINE,
+    LINE,
+    MINT,
+    MUTED,
+    NAVY,
     NOTE,
     PLAIN,
-    SECTION,
+    SIGNAL,
+    SLATE,
+    SOFT,
+    STRONG,
     SUBTOTAL,
-    TITLE,
+    TEAL,
     WRAPPED,
     Book,
     Ink,
@@ -43,10 +53,9 @@ from agents.workbook.sheet import (
 )
 from agents.workbook.source import ModelSource, label
 from fin_engine import Line
-from fin_engine.forecast import FLine, lines_of
+from fin_engine.forecast import MONTHS, FLine, lines_of
 
 D = Decimal
-MONTHS_IN_YEAR = 12
 
 
 class WorkbookError(ValueError):
@@ -82,7 +91,7 @@ def build(source: ModelSource) -> bytes:
             "comments": f"Exported on {source.prepared_on.isoformat()}",
         }
     )
-    summary = book.sheet("Summary", tab="#EA3546")  # first in the file, written last
+    summary = book.sheet("Summary", tab=SIGNAL)  # first in the file, written last
     assumptions = inputs.write(book, source)
     past = history.write(book, source)
     forecast, budget = book.sheet("Forecast"), book.sheet("Budget")
@@ -90,12 +99,12 @@ def build(source: ModelSource) -> bytes:
     if wrong := [m for case in cases for m in case.mismatches()]:
         msg = f"{len(wrong)} figures differ from the plan, first {wrong[0]}"
         raise WorkbookError(msg)
-    checks = book.sheet("Checks", tab="#128A5C")
-    chosen = _selector(book, summary, source, cases)
+    checks = book.sheet("Checks", tab=SLATE)
+    chosen = _selector(summary, checks, cases)
     _view(forecast, source, cases, chosen, cases[0].case.years, monthly=False)
     _view(budget, source, cases, chosen, [], monthly=True)
     failing, live = _checks(checks, source, past, cases)
-    _summary(book, summary, source, cases, failing=failing, live=live)
+    _summary(book, summary, source, cases, chosen=chosen, failing=failing, live=live)
     _sources(book, source)
     book.close()
     return stream.getvalue()
@@ -104,20 +113,30 @@ def build(source: ModelSource) -> bytes:
 # --- Summary ---------------------------------------------------------------------------------
 
 
-_CASE_ROW, _TABLE_ROW = 3, 7
+_CASE_ROW, _TILE_ROW, _TABLE_ROW = 3, 6, 10
+_WIDTH = 18  # columns after the first; two of them are as wide as it
+_PASS, _FAIL = "All checks pass", "A check fails: see Checks"
+_TILES = ("revenue", "ebitda", "peak_funding", "runway_months")
 
 
-def _selector(book: Book, sheet: Sheet, source: ModelSource, cases: Sequence[CaseSheet]) -> Cell:
-    """The case switch; returns the cell with the position of the chosen case."""
+def _selector(sheet: Sheet, checks: Sheet, cases: Sequence[CaseSheet]) -> Cell:
+    """The case switch; returns the cell (in Checks) with the position of the chosen case."""
     names = [
-        sheet.text(_TABLE_ROW, 1 + i, case.case.label, HEADER_RIGHT) for i, case in enumerate(cases)
+        sheet.header(_TABLE_ROW, 1 + i, [c.case.label], fill=CASE_COLOURS[c.case.name])[0]
+        for i, c in enumerate(cases)
     ]
-    sheet.text(_CASE_ROW, 0, "Case shown", SUBTOTAL)
-    look = book.format(
-        bold=True, font_color=Ink.INPUT.value, bg_color="#FFF9DB", border=1, align="center"
+    sheet.text(_CASE_ROW, 0, "Case shown", STRONG)
+    base = cases[0].case.label
+    look = sheet.book.format(
+        bold=True,
+        font_color=Ink.INPUT.value,
+        bg_color=MINT,
+        border=1,
+        border_color=GOOD,
+        align="center",
     )
-    sheet.raw.write_string(_CASE_ROW, 1, source.base.label, look)
-    picked = Cell(sheet.name, _CASE_ROW, 1, source.base.label)
+    sheet.raw.write_string(_CASE_ROW, 1, base, look)
+    picked = Cell(sheet.name, _CASE_ROW, 1, base)
     sheet.raw.data_validation(
         _CASE_ROW,
         1,
@@ -130,16 +149,10 @@ def _selector(book: Book, sheet: Sheet, source: ModelSource, cases: Sequence[Cas
             "error_message": "Pick one of the cases in the list.",
         },
     )
-    sheet.text(
-        _CASE_ROW,
-        2,
-        "Pick a case: the Forecast and Budget sheets and the first chart follow it."
-        if len(cases) > 1
-        else "Only the base case: export again once the scenarios have run.",
-        NOTE,
-    )
-    sheet.text(_CASE_ROW + 1, 0, "Case number", NOTE)
-    return sheet.formula(_CASE_ROW + 1, 1, position_of(picked, Range(tuple(names))), Look.GENERAL)
+    hint = "  Pick a case: the figures below, the first chart, Forecast and Budget follow it."
+    sheet.text(_CASE_ROW, 2, hint, NOTE)
+    checks.text(_CHOSEN_ROW, 0, "Case shown in Summary (position)", PLAIN)
+    return checks.formula(_CHOSEN_ROW, 1, position_of(picked, Range(tuple(names))), Look.GENERAL)
 
 
 def _summary(
@@ -148,61 +161,94 @@ def _summary(
     source: ModelSource,
     cases: Sequence[CaseSheet],
     *,
+    chosen: Cell,
     failing: Cell,
     live: Sequence[dict[str, Cell]],
 ) -> None:
     last = source.base.years[-1]
-    width = max(len(cases), 3)
-    sheet.raw.set_column(0, 0, 36)
-    sheet.raw.set_column(1, width, 18)
-    sheet.raw.set_column(width + 1, 8, 13)
-    sheet.text(0, 0, f"{source.company}: five-year financial model", TITLE)
-    sheet.text(
-        1,
-        0,
-        f"Exported on {source.prepared_on:%d %B %Y} from the reviewed plan. Figures in "
+    sheet.raw.set_column(0, 0, 2 * _WIDTH)
+    sheet.raw.set_column(1, 5, _WIDTH)
+    sheet.raw.set_column(6, 6, _WIDTH + 5)
+    sheet.title(
+        f"{source.company}: five-year financial model",
+        f"Exported on {source.prepared_on:%d %B %Y} from the approved plan. Figures in "
         f"{source.currency or 'the reporting currency'}.",
-        NOTE,
     )
-    sheet.text(_TABLE_ROW, 0, f"Cases compared ({last})", HEADER)
+    sheet.text(_CASE_ROW + 1, 0, "Model checks", STRONG)
+    sheet.formula(_CASE_ROW + 1, 1, if_(equal(failing, 0), text(_PASS), text(_FAIL)), Look.GENERAL)
+    sheet.mark((_CASE_ROW + 1, 1, _CASE_ROW + 1, 1), good=_PASS, bad=_FAIL)
+    _tiles(sheet, chosen, live, last)
+
+    sheet.header(_TABLE_ROW, 0, [f"Cases compared ({last})"], right=False)
     row = _TABLE_ROW
     for key, (name, look) in _OUTCOMES.items():
         row += 1
         sheet.text(row, 0, name)
         for i, case in enumerate(live):
             sheet.formula(row, 1 + i, expr(case[key]), look)
-    row += 2
-    sheet.text(row, 0, "Model checks", SUBTOTAL)
-    sheet.formula(
-        row,
-        1,
-        if_(equal(failing, 0), text("All checks pass"), text("A check fails: see Checks")),
-        Look.GENERAL,
-        bold=True,
-    )
-    row += 2
-    sheet.text(row, 0, "How to use it", SUBTOTAL)
-    guide = (
-        ("1,234", Ink.INPUT, "Blue: a typed number. Change it and the model recalculates."),
-        ("1,234", Ink.FORMULA, "Black: a formula on the same sheet."),
-        ("1,234", Ink.LINK, "Green: a link to another sheet."),
-    )
-    for sample, ink, meaning in guide:
-        row += 1
-        fill = {"bg_color": "#FFF9DB"} if ink is Ink.INPUT else {}
-        sheet.raw.write_string(
-            row, 0, sample, book.format(font_color=ink.value, align="right", **fill)
-        )
-        sheet.text(row, 1, meaning, NOTE)
-    row += 1
-    sheet.text(
-        row,
-        0,
-        "Changes made here stay in this file. To keep them in the plan, override the input in "
-        "the app, where the change is recorded with its reason.",
-        NOTE,
-    )
+    sheet.mark_negative((_TABLE_ROW + 1, 1, row, len(live)))
+    _guide(sheet, _TABLE_ROW)
     _charts(book, sheet, cases, row + 2)
+    sheet.raw.hide_row_col_headers()
+    sheet.raw.fit_to_pages(1, 1)
+
+
+def _tiles(sheet: Sheet, chosen: Cell, live: Sequence[dict[str, Cell]], last: str) -> None:
+    """The headline figures of the case shown, each two columns wide (the first column is)."""
+    label_look = {"bg_color": SOFT, "font_color": MUTED, "font_size": 9, "indent": 1}
+    names = {
+        "revenue": f"Revenue {last}",
+        "ebitda": f"EBITDA {last}",
+        "peak_funding": "New funding needed (peak)",
+        "runway_months": "Cash runway without new funding",
+    }
+    sheet.raw.set_row(_TILE_ROW + 1, 30)
+    sheet.raw.set_row(_TILE_ROW + 2, 6)
+    for i, key in enumerate(_TILES):
+        first = 0 if i == 0 else 2 * i - 1
+        value = choose(chosen, [case[key] for case in live])
+        value_look = sheet.book.format(
+            num_format=_OUTCOMES[key][1].value,
+            bg_color=SOFT,
+            font_color=BRAND,
+            font_size=18,
+            bold=True,
+            align="left",
+            indent=1,
+        )
+        top = sheet.book.format(**label_look, top=5, top_color=BRAND)
+        for row, look in ((_TILE_ROW, top), (_TILE_ROW + 1, value_look)):
+            if i:
+                sheet.raw.merge_range(row, first, row, first + 1, "", look)
+        sheet.raw.write_string(_TILE_ROW, first, names[key], top)
+        shown = float(value.value) if isinstance(value.value, Decimal) else value.value
+        sheet.raw.write_formula(
+            _TILE_ROW + 1, first, f"={value.text(sheet.name)}", value_look, shown
+        )
+    sheet.mark_negative((_TILE_ROW + 1, 0, _TILE_ROW + 1, 6))
+
+
+def _guide(sheet: Sheet, row: int) -> None:
+    """What the colours mean, beside the comparison."""
+    first = 5
+    sheet.header(row, first, ["What the colours mean", ""], right=False)
+    samples = (
+        (Ink.INPUT, "Assumption: change it"),
+        (Ink.DOCUMENT, "Read from a document"),
+        (Ink.FORMULA, "Calculated"),
+    )
+    for ink, meaning in samples:
+        row += 1
+        sheet.number(row, first, D(1234), ink=ink)
+        sheet.text(row, first + 1, meaning, replace(NOTE, indent=True, rule=HAIRLINE))
+    notes = (
+        "Changes made here stay in this file. To keep",
+        "them in the plan, change the input in the app,",
+        "where it is recorded with its reason.",
+    )
+    for note in notes:
+        row += 1
+        sheet.text(row, first, note, NOTE)
 
 
 def _charts(book: Book, sheet: Sheet, cases: Sequence[CaseSheet], row: int) -> None:
@@ -210,24 +256,30 @@ def _charts(book: Book, sheet: Sheet, cases: Sequence[CaseSheet], row: int) -> N
     years = first.years
 
     def styled(chart: object, title: str) -> None:
-        font = {"name": "Arial", "size": 9}
+        font = {"name": "Arial", "size": 9, "color": MUTED}
         chart.set_title(  # type: ignore[attr-defined]
-            {"name": title, "overlay": False, "name_font": {"name": "Arial", "size": 11}}
+            {
+                "name": title,
+                "overlay": False,
+                "name_font": {"name": "Arial", "size": 11, "color": NAVY},
+            }
         )
         chart.set_legend({"position": "bottom", "font": font})  # type: ignore[attr-defined]
-        chart.set_x_axis({"num_font": font, "label_position": "low"})  # type: ignore[attr-defined]
+        chart.set_x_axis({"num_font": font, "label_position": "low", "line": {"color": LINE}})  # type: ignore[attr-defined]
         chart.set_y_axis(  # type: ignore[attr-defined]
             {
                 "num_font": font,
-                "num_format": "#,##0",
-                "major_gridlines": {"visible": True, "line": {"color": "#E3E8EF"}},
+                "num_format": '0.0,,"m"',
+                "line": {"none": True},
+                "major_gridlines": {"visible": True, "line": {"color": HAIRLINE}},
             }
         )
-        chart.set_size({"width": 560, "height": 300})  # type: ignore[attr-defined]
+        chart.set_chartarea({"border": {"color": HAIRLINE}})  # type: ignore[attr-defined]
+        chart.set_size({"width": 515, "height": 300})  # type: ignore[attr-defined]
 
     columns = book.file.add_chart({"type": "column"})
     view = _view_rows()
-    for line, colour in ((FLine.REVENUE, "#154E76"), (FLine.EBITDA, "#EA3546")):
+    for line, colour in ((FLine.REVENUE, BRAND), (FLine.EBITDA, "#9DBCD5")):
         at = view[line]
         columns.add_series(
             {
@@ -243,7 +295,8 @@ def _charts(book: Book, sheet: Sheet, cases: Sequence[CaseSheet], row: int) -> N
 
     lines = book.file.add_chart({"type": "line"})
     header = first.labels[years[0]].row
-    for case, colour in zip(cases, ("#154E76", "#128A5C", "#EA3546"), strict=False):
+    for case in cases:
+        colour = CASE_COLOURS[case.case.name]
         at = case.rows["outstanding"]
         lines.add_series(
             {
@@ -255,7 +308,7 @@ def _charts(book: Book, sheet: Sheet, cases: Sequence[CaseSheet], row: int) -> N
             }
         )
     styled(lines, "New funding needed to date, by case")
-    sheet.raw.insert_chart(row, 4, lines)
+    sheet.raw.insert_chart(row, 3, lines, {"x_offset": 12})
 
 
 # --- The case shown --------------------------------------------------------------------------
@@ -296,16 +349,19 @@ def _view(
         title = "five-year forecast"
     sheet.raw.set_column(0, 0, 36)
     sheet.raw.set_column(1, len(columns), 13)
-    sheet.text(0, 0, f"{source.company}: {title}", TITLE)
-    sheet.text(1, 0, "Case shown (change it in Summary)", NOTE)
-    sheet.formula(1, 1, choose(chosen, [_name_cell(c) for c in cases]), Look.GENERAL, bold=True)
+    sheet.title(f"{source.company}: {title}", "Case shown (change it in Summary)")
+    shown = choose(chosen, [_name_cell(c) for c in cases])
+    band = {"bg_color": NAVY, "bottom": 2, "bottom_color": SIGNAL}
+    look = sheet.book.format(bold=True, font_color=TEAL, align="right", **band)
+    sheet.raw.write_formula(1, 1, f"={shown.text(sheet.name)}", look, shown.value)
     rows = _view_rows()
     for statement, heading in STATEMENTS:
         lines = list(lines_of(statement))
         header = rows[lines[0]] - 1
-        sheet.text(header, 0, heading, HEADER)
-        for i, name in enumerate(names):
-            sheet.text(header, 1 + i, name, HEADER_RIGHT)
+        sheet.header(header, 0, [heading], right=False)
+        for i, (name, col) in enumerate(zip(names, columns, strict=True)):
+            fill = SLATE if col == model.ACTUAL else NAVY if monthly and i == MONTHS else BRAND
+            sheet.header(header, 1 + i, [name], fill=fill)
         for line in lines:
             row, bold = rows[line], line in TOTALS
             sheet.text(row, 0, label(line.value), SUBTOTAL if bold else PLAIN)
@@ -313,6 +369,8 @@ def _view(
                 if (line, col) in first.cells:
                     options = [case.at(line, col) for case in cases]
                     sheet.formula(row, 1 + i, choose(chosen, options), bold=bold)
+                else:
+                    sheet.blank(row, 1 + i, bold=bold)
     sheet.raw.freeze_panes(_VIEW_HEADER + 1, 1)
 
 
@@ -323,6 +381,10 @@ def _name_cell(case: CaseSheet) -> Cell:
 
 
 # --- Checks ----------------------------------------------------------------------------------
+
+
+_CHOSEN_ROW = 5
+_SAME, _CHANGED = "As approved", "Inputs changed"
 
 
 def _checks(
@@ -336,14 +398,13 @@ def _checks(
     sheet.raw.set_column(1, 1, 18)
     sheet.raw.set_column(2, 3, 18)
     sheet.raw.set_column(4, 4, 24)
-    sheet.text(0, 0, "Checks", TITLE)
-    sheet.text(1, 0, "Recalculated with the model. A check passes within the tolerance.", NOTE)
-    sheet.text(3, 0, "Tolerance (rounding of the statements read)", SUBTOTAL)
+    sheet.title("Checks", "Recalculated with the model. A check passes within the tolerance.")
+    sheet.text(3, 0, "Tolerance (rounding of the statements read)")
     tolerance = sheet.number(3, 1, _tolerance(source))
-    sheet.text(4, 0, "Failing checks", SUBTOTAL)
-    row = 6
-    for col, name in enumerate(("Check", "Largest difference", "1 = fails")):
-        sheet.text(row, col, name, HEADER if col == 0 else HEADER_RIGHT)
+    sheet.text(4, 0, "Failing checks")
+    row = 7
+    sheet.header(row, 0, ["Check"], right=False)
+    sheet.header(row, 1, ["Largest difference", "Result"])
     flags: list[Cell] = []
 
     def check(name: str, difference: Operand) -> None:
@@ -351,7 +412,7 @@ def _checks(
         row += 1
         sheet.text(row, 0, name)
         found = sheet.formula(row, 1, difference, Look.AMOUNT)
-        flags.append(sheet.formula(row, 2, if_(less(tolerance, found), 1, 0), Look.GENERAL))
+        flags.append(sheet.formula(row, 2, if_(less(tolerance, found), 1, 0), Look.RESULT))
 
     for year in source.historicals["years"]:
         for name, item in _history_checks(past, year["label"]):
@@ -368,12 +429,28 @@ def _checks(
             FLine.REVENUE, case.years[0]
         )
         check(f"{case.name}: the months add up to the budget year", absolute(spread))
-    failing = sheet.formula(4, 1, total(Range(tuple(flags))), Look.GENERAL, bold=True)
+    failing = sheet.formula(4, 1, total(Range(tuple(flags))), Look.GENERAL)
+    sheet.mark((flags[0].row, 2, row, 2), good=0, bad=1)
+
+    row, live = _compare(sheet, row + 2, cases)
 
     row += 2
-    titles = ("Against the plan as reviewed", "In this file", "Reviewed", "Difference", "")
-    for col, name in enumerate(titles):
-        sheet.text(row, col, name, HEADER if col == 0 else HEADER_RIGHT)
+    sheet.header(row, 0, ["Points for review", *[""] * 4], right=False)
+    for message in _points(source):
+        row += 1
+        sheet.raw.merge_range(row, 0, row, 4, "", sheet.book.format())
+        sheet.text(row, 0, message, WRAPPED)
+        sheet.fit(row, [(message, 136)])
+    return failing, live
+
+
+def _compare(
+    sheet: Sheet, row: int, cases: Sequence[CaseSheet]
+) -> tuple[int, list[dict[str, Cell]]]:
+    """Each case's outcome beside the approved one; returns the last row and the outcomes."""
+    sheet.header(row, 0, ["Against the approved plan"], right=False)
+    sheet.header(row, 1, ["In this file", "Approved", "Difference", ""])
+    first_compared = row + 1
     live: list[dict[str, Cell]] = []
     for case in cases:
         found = outcome(case)
@@ -385,22 +462,16 @@ def _checks(
             sheet.text(row, 0, f"{case.name}: {name}{last}")
             cells[key] = sheet.formula(row, 1, item, look)
             if key in _APPROVED:
-                approved = sheet.record(row, 2, expr(cells[key]).number, look)
+                approved = sheet.number(row, 2, expr(cells[key]).number, look, ink=Ink.RECORD)
                 gap = sheet.formula(row, 3, expr(cells[key]) - approved, look)
                 same = less(absolute(gap), 1)
-                sheet.formula(
-                    row, 4, if_(same, text("As reviewed"), text("Inputs changed")), Look.GENERAL
-                )
+                sheet.formula(row, 4, if_(same, text(_SAME), text(_CHANGED)), Look.GENERAL)
+            else:
+                for col in (2, 3, 4):
+                    sheet.blank(row, col)
         live.append(cells)
-
-    row += 2
-    sheet.band(row, 4, "Points for review", HEADER)
-    for message in _points(source):
-        row += 1
-        sheet.raw.merge_range(row, 0, row, 4, "", sheet.book.format(text_wrap=True, valign="top"))
-        sheet.text(row, 0, message, WRAPPED)
-        sheet.raw.set_row(row, 14 * (1 + len(message) // 125))
-    return failing, live
+    sheet.mark((first_compared, 4, row, 4), good=_SAME, bad=_CHANGED)
+    return row, live
 
 
 def _tolerance(source: ModelSource) -> Decimal:
@@ -460,14 +531,12 @@ def _points(source: ModelSource) -> list[str]:
 
 def _sources(book: Book, source: ModelSource) -> None:
     """The quote behind every cited figure, and the risks read from the documents."""
-    sheet = book.sheet("Sources")
+    sheet = book.sheet("Sources", tab=SLATE)
     for col, width in enumerate((36, 30, 8, 90)):
         sheet.raw.set_column(col, col, width)
-    sheet.text(0, 0, "Sources", TITLE)
-    sheet.text(1, 0, "What the documents say, as found on the page cited.", NOTE)
+    sheet.title("Sources", "What the documents say, as found on the page cited.")
     row = 3
-    for col, name in enumerate(("Figure or statement", "Document", "Page", "Quote")):
-        sheet.text(row, col, name, HEADER)
+    sheet.header(row, 0, ["Figure or statement", "Document", "Page", "Quote"], right=False)
     distinct: dict[tuple[str, int, str, str], Mapping[str, Any]] = {}
     for fact in source.facts().values():
         page = fact.get("page") or 0
@@ -479,14 +548,16 @@ def _sources(book: Book, source: ModelSource) -> None:
         sheet.text(row, 1, source.document(fact), WRAPPED)
         sheet.text(row, 2, str(fact.get("page") or ""), WRAPPED)
         sheet.text(row, 3, fact["quote"], WRAPPED)
+        sheet.fit(row, [(fact["label"], 36), (fact["quote"], 90)])
     sheet.raw.autofilter(3, 0, max(row, 4), 3)
     sheet.raw.freeze_panes(4, 0)
     risks = source.assumptions.get("risks", [])
     if risks:
         row += 2
-        sheet.band(row, 3, "Risks noted in the documents", SECTION)
+        sheet.header(row, 0, ["Risks noted in the documents", "", "", ""], right=False)
         for risk in risks:
             row += 1
             sheet.text(row, 0, source.cite(risk["sources"]), WRAPPED)
-            sheet.raw.merge_range(row, 1, row, 3, "", book.format(text_wrap=True, valign="top"))
+            sheet.raw.merge_range(row, 1, row, 3, "", book.format())
             sheet.text(row, 1, risk["text"], WRAPPED)
+            sheet.fit(row, [(risk["text"], 128)])

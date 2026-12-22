@@ -38,14 +38,13 @@ from agents.workbook.expr import (
 from agents.workbook.history import History
 from agents.workbook.inputs import Assumptions
 from agents.workbook.sheet import (
-    HEADER,
-    HEADER_RIGHT,
+    CASE_COLOURS,
     LOOK_OF_UNIT,
-    NOTE,
     PLAIN,
+    SLATE,
     SUBTOTAL,
-    TITLE,
     Book,
+    Ink,
     Look,
     Sheet,
 )
@@ -96,8 +95,8 @@ STATEMENTS = (
 FUNDING_ROWS = {
     "outstanding": "New funding to date (debt + equity)",
     "unfunded": "Cash without new funding",
-    "needs_funding": "Funding needed so far (1 = yes)",
-    "cash_out": "Cash would have run out (1 = yes)",
+    "needs_funding": "Funding needed so far",
+    "cash_out": "Cash would have run out",
     "runway": "Months of runway, where cash runs out",
 }
 WORKING_ROWS = {
@@ -242,7 +241,9 @@ class _Builder:
     def put(
         self, key: str, col: int, item: Expr | Cell | Decimal, look: Look = Look.AMOUNT
     ) -> Cell:
-        cell = self.sheet.put(self.out.rows[key], col, item, look, bold=key in TOTALS)
+        cell = self.sheet.put(
+            self.out.rows[key], col, item, look, typed=Ink.DOCUMENT, bold=key in TOTALS
+        )
         self.out.cells[key, col] = cell
         return cell
 
@@ -273,8 +274,8 @@ class _Builder:
         zero = expr(0)
         self.put("outstanding", ACTUAL, expr(of(F.FUNDING_FACILITY)) + of(F.NEW_EQUITY))
         self.put("unfunded", ACTUAL, expr(of(F.CASH)) - self.out.at("outstanding", ACTUAL))
-        self.put("needs_funding", ACTUAL, zero, Look.GENERAL)
-        self.put("cash_out", ACTUAL, zero, Look.GENERAL)
+        self.put("needs_funding", ACTUAL, zero, Look.YES)
+        self.put("cash_out", ACTUAL, zero, Look.YES)
         self.put(
             "check_balance",
             ACTUAL,
@@ -562,9 +563,9 @@ class _Builder:
         put("unfunded", col, expr(now(F.CASH)) - now("outstanding"))
         raised = either(less(0, now(F.FUNDING_DRAWN)), less(0, now(F.EQUITY_RAISED)))
         needs = either(equal(was("needs_funding"), 1), raised)
-        put("needs_funding", col, if_(needs, 1, 0), Look.GENERAL)
+        put("needs_funding", col, if_(needs, 1, 0), Look.YES)
         out_now = either(equal(was("cash_out"), 1), less(now("unfunded"), 0))
-        put("cash_out", col, if_(out_now, 1, 0), Look.GENERAL)
+        put("cash_out", col, if_(out_now, 1, 0), Look.YES)
         crosses = both(equal(was("cash_out"), 0), equal(now("cash_out"), 1))
         start = largest(0, was("unfunded"))
         lasted = divide(start, start - now("unfunded")) * length * MONTHS
@@ -613,7 +614,7 @@ class _Builder:
         for key in ("outstanding", "unfunded"):
             self.put(key, FIRST, expr(out.at(key, last)))
         for key in ("needs_funding", "cash_out"):
-            self.put(key, FIRST, expr(out.at(key, last)), Look.GENERAL)
+            self.put(key, FIRST, expr(out.at(key, last)), Look.YES)
         self.put("runway", FIRST, total(out.across("runway", months)), Look.FACTOR)
         self.checks(FIRST)
 
@@ -675,20 +676,17 @@ def write(
     book: Book, source: ModelSource, case: Case, assumptions: Assumptions, history: History
 ) -> CaseSheet:
     rows, headings, workings = _layout()
-    sheet = book.sheet(case.label, tab="#697586")
+    sheet = book.sheet(case.label, tab=CASE_COLOURS[case.name])
     out = CaseSheet(case, case.label, rows)
     last_col = out.months[-1]
     sheet.raw.set_column(0, 0, 42)
     sheet.raw.set_column(ACTUAL, out.years[-1], 13)
     sheet.raw.set_column(out.years.stop, out.years.stop, 3)
     sheet.raw.set_column(out.months[0], last_col, 12)
-    sheet.text(0, 0, f"{case.label} case: live model", TITLE)
-    sheet.text(
-        1,
-        0,
+    sheet.title(
+        f"{case.label} case: live model",
         f"{source.currency}. Every forecast cell is a formula; change inputs in Assumptions. "
         "The budget year is the sum of the months on the right.",
-        NOTE,
     )
     forecast = case.forecast
     periods: Iterator[tuple[int, str]] = iter(
@@ -704,9 +702,10 @@ def write(
     )
     names = dict(periods)
     for n, (row, title) in enumerate(headings):
-        for col in range(last_col + 1):
-            sheet.text(row, col, names.get(col, ""), HEADER_RIGHT)
-        sheet.text(row, 0, title, HEADER)
+        fill = CASE_COLOURS[case.name]
+        sheet.header(row, 0, [title], fill=fill, right=False)
+        for col, name in names.items():
+            sheet.header(row, col, [name], fill=SLATE if col == ACTUAL else fill)
         if n == 0:
             out.labels = {c: Cell(out.name, row, c, name) for c, name in names.items()}
     named = {**FUNDING_ROWS, **WORKING_ROWS, **CHECK_ROWS}
@@ -725,6 +724,10 @@ def write(
     build.budget_year()
     for col in out.years[1:]:
         build.period(col, col - 1)
+    for key, row in rows.items():
+        for col in names:
+            if (key, col) not in out.cells:
+                sheet.blank(row, col, bold=key in TOTALS)
     sheet.raw.freeze_panes(headings[0][0] + 1, 1)
     return out
 

@@ -30,7 +30,7 @@ class Case:
 
 @dataclass(frozen=True)
 class ModelSource:
-    """The plan to export. ``cases`` holds the base alone until the scenarios have run."""
+    """The plan to export. ``cases`` starts with the base."""
 
     company: str
     prepared_on: date
@@ -91,10 +91,6 @@ def cases_from_scenarios(
         )
         for s in scenarios["scenarios"]
     ]
-
-
-def base_case(forecast: Mapping[str, Any]) -> list[Case]:
-    return [Case("base", "Base", forecast, {})]
 
 
 _LINE_LABELS = {

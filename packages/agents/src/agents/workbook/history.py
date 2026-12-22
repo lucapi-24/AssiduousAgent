@@ -12,13 +12,11 @@ from agents.workbook.expr import Cell, Expr, divide, expr, total
 from agents.workbook.expr import Range as Cells
 from agents.workbook.sheet import (
     ASIDE,
-    HEADER,
-    HEADER_RIGHT,
-    NOTE,
     PLAIN,
+    SLATE,
     SUBTOTAL,
-    TITLE,
     Book,
+    Ink,
     Look,
     Sheet,
 )
@@ -122,19 +120,16 @@ def _origin(source: ModelSource, line: Mapping[str, Any] | None) -> str:
 
 
 def write(book: Book, source: ModelSource) -> History:
-    sheet = book.sheet(NAME)
+    sheet = book.sheet(NAME, tab=SLATE)
     years = source.historicals["years"]
     first_source = 1 + len(years)
     sheet.raw.set_column(0, 0, 34)
     sheet.raw.set_column(1, len(years), 14)
     sheet.raw.set_column(first_source, first_source + len(years) - 1, 40)
-    sheet.text(0, 0, f"{source.company}: historical financials", TITLE)
-    sheet.text(
-        1,
-        0,
+    sheet.title(
+        f"{source.company}: historical financials",
         f"{source.currency}. Costs and cash outflows are negative. Blue figures were read from "
         "the documents cited on the right.",
-        NOTE,
     )
     lines = {(year["label"], Line(x["line"])): x for year in years for x in year["lines"]}
     cells: dict[tuple[str, Line], Cell] = {}
@@ -155,20 +150,27 @@ def write(book: Book, source: ModelSource) -> History:
         for line in keys:
             bold = line in PARTS
             sheet.text(row, 0, label(line.value), SUBTOTAL if bold else PLAIN)
+            origins = []
             for i, year in enumerate(years):
                 found = lines.get((year["label"], line))
                 if found is None:
+                    sheet.blank(row, 1 + i, bold=bold)
+                    sheet.text(row, first_source + i, "", ASIDE)
                     continue
                 amount = D(found["amount"])
                 item: Expr | Decimal = amount
                 parts = [c for p in PARTS.get(line, ()) if (c := cells.get((year["label"], p)))]
                 if parts and (added := add_up(parts)).value == amount:
                     item = added
-                cells[year["label"], line] = sheet.put(row, 1 + i, item, bold=bold)
-                sheet.text(row, first_source + i, _origin(source, found), ASIDE)
+                cells[year["label"], line] = sheet.put(
+                    row, 1 + i, item, typed=Ink.DOCUMENT, bold=bold
+                )
+                origins.append(_origin(source, found))
+                sheet.text(row, first_source + i, origins[-1], ASIDE)
+            sheet.fit(row, [(origin, 40) for origin in origins])
             row += 1
         row += 1
-    _metrics(sheet, row, years, cells, first_source)
+    _metrics(sheet, row, years, cells)
     sheet.raw.freeze_panes(3, 1)
     return cells
 
@@ -176,10 +178,10 @@ def write(book: Book, source: ModelSource) -> History:
 def _header(
     sheet: Sheet, row: int, title: str, years: Sequence[Mapping[str, Any]], first_source: int
 ) -> None:
-    sheet.text(row, 0, title, HEADER)
-    for i, year in enumerate(years):
-        sheet.text(row, 1 + i, year["label"], HEADER_RIGHT)
-        sheet.text(row, first_source + i, f" Source {year['label']}", HEADER)
+    labels = [year["label"] for year in years]
+    sheet.header(row, 0, [title], right=False)
+    sheet.header(row, 1, labels)
+    sheet.header(row, first_source, [f"  Source {name}" for name in labels], right=False)
 
 
 def _metrics(
@@ -187,12 +189,10 @@ def _metrics(
     row: int,
     years: Sequence[Mapping[str, Any]],
     cells: Mapping[tuple[str, Line], Cell],
-    first_source: int,
 ) -> None:
     """Corporate finance metrics as formulas, defined as in ``fin_engine.kpis``."""
-    _header(sheet, row, "Key metrics", years, first_source)
-    for i in range(len(years)):
-        sheet.text(row, first_source + i, "", HEADER)
+    sheet.header(row, 0, ["Key metrics"], right=False)
+    sheet.header(row, 1, [year["label"] for year in years])
     rows: dict[str, dict[str, Expr]] = {}
     for i, year in enumerate(years):
         now = {line: c for (y, line), c in cells.items() if y == year["label"]}
@@ -209,6 +209,8 @@ def _metrics(
         for i, year in enumerate(years):
             if (metric := rows[key].get(year["label"])) is not None:
                 sheet.formula(row, 1 + i, metric, look)
+            else:
+                sheet.blank(row, 1 + i)
 
 
 _METRIC_LOOKS = {
