@@ -92,7 +92,8 @@ services:
     environment: *api-env
     command: ["arq", "assiduous_api.worker.WorkerSettings"]
     init: true  # so that a stop during start-up, before arq listens for it, is not ignored
-    # Lets agents finish the job in hand during a deploy (WorkerSettings.job_completion_wait).
+    # Lets agents finish the job in hand during a deploy (WORKER_DRAIN_SECONDS); what is left
+    # goes back to the queue for the new worker.
     stop_grace_period: 330s
     mem_limit: ${WORKER_MEMORY:-1g}  # OCR of a long scan must not starve the database
     healthcheck:

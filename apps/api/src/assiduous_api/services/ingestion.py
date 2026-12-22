@@ -1,6 +1,7 @@
 """Run the ingestion pipeline for one stored document and persist everything it produced."""
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from dataclasses import asdict
 from datetime import UTC, date, datetime
 from typing import Any
@@ -85,6 +86,10 @@ def _persist(session: AsyncSession, document: Document, result: IngestionResult)
     document.extraction_version = EXTRACTION_VERSION
 
 
+async def _nothing(_session: AsyncSession) -> None:
+    """Used when a document is read outside the queue (tests)."""
+
+
 async def run_ingestion(
     document_id: UUID,
     *,
@@ -93,7 +98,9 @@ async def run_ingestion(
     llm: StructuredLLM,
     config: IngestionConfig,
     force_relevant: bool = False,
+    finish: Callable[[AsyncSession], Awaitable[None]] = _nothing,
 ) -> None:
+    """Read one document. ``finish`` closes its job in the transaction that saves the result."""
     async with sessionmaker() as session:
         document = await session.get(Document, document_id)
         if document is None:
@@ -120,6 +127,7 @@ async def run_ingestion(
             )
         except Exception as exc:
             await session.rollback()
+            await finish(session)
             document.status = DocumentStatus.FAILED
             document.error = f"{type(exc).__name__}: {exc}"[:MAX_ERROR_CHARS]
             session.add(
@@ -131,6 +139,7 @@ async def run_ingestion(
             bound.exception("ingestion.failed")
             return
 
+        await finish(session)
         _persist(session, document, result)
         session.add(
             AgentEvent(

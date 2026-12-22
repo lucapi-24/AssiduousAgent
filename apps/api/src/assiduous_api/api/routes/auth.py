@@ -1,12 +1,13 @@
 """Login and self-service sign-up (e-mail -> code -> password). Tokens are short-lived."""
 
+import asyncio
 from datetime import UTC, datetime
 from typing import Annotated, NoReturn
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from sqlalchemy import func, select
 
-from assiduous_api.api.deps import SessionDep, SettingsDep
+from assiduous_api.api.deps import LimiterDep, PasswordGate, SessionDep, SettingsDep
 from assiduous_api.api.schemas import (
     LoginRequest,
     SignupCodeRequest,
@@ -32,14 +33,37 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 # Verifying against a dummy hash when the user does not exist keeps response times equal,
 # so the endpoint does not reveal which e-mails have accounts.
 _DUMMY_HASH = hash_password("timing-equaliser")
+_LOGIN_WINDOW_S = 15 * 60
 
 
 @router.post("/login")
-async def login(body: LoginRequest, session: SessionDep, settings: SettingsDep) -> TokenResponse:
+async def login(  # noqa: PLR0917 - FastAPI dependencies
+    body: LoginRequest,
+    request: Request,
+    session: SessionDep,
+    settings: SettingsDep,
+    limiter: LimiterDep,
+    gate: PasswordGate,
+) -> TokenResponse:
+    ip = request.client.host if request.client else "unknown"
+    # Per address and account together: guessing from elsewhere cannot lock the owner out.
+    account = f"login:{ip}:{body.email.lower()}"
+    await limiter.hit(
+        f"login:{ip}", limit=settings.login_attempts_per_ip_per_15_minutes, window_s=_LOGIN_WINDOW_S
+    )
+    await limiter.hit(
+        account, limit=settings.login_attempts_per_account_per_15_minutes, window_s=_LOGIN_WINDOW_S
+    )
     user = await session.scalar(select(User).where(func.lower(User.email) == body.email.lower()))
-    valid = verify_password(body.password, user.hashed_password if user else _DUMMY_HASH)
+    await session.commit()  # frees the connection during the check
+    # Off the event loop: the check is slow on purpose and would hold up everybody else.
+    async with gate.enter():
+        valid = await asyncio.to_thread(
+            verify_password, body.password, user.hashed_password if user else _DUMMY_HASH
+        )
     if user is None or not valid or not user.is_active:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid e-mail or password")
+    await limiter.reset(account)
     return TokenResponse(access_token=create_access_token(user.id, settings))
 
 
@@ -113,18 +137,22 @@ async def verify_signup_code(
 
 @router.post("/signup/complete", status_code=status.HTTP_201_CREATED)
 async def complete_signup(
-    body: SignupCompleteRequest, session: SessionDep, settings: SignupSettings
+    body: SignupCompleteRequest,
+    session: SessionDep,
+    settings: SignupSettings,
+    gate: PasswordGate,
 ) -> TokenResponse:
     """Set the password: creates the organisation and its first (admin) user, then signs in."""
     try:
-        user = await signup.complete_signup(
-            session,
-            settings,
-            token=body.signup_token,
-            full_name=body.full_name,
-            password=body.password,
-            now=datetime.now(UTC),
-        )
+        async with gate.enter():
+            user = await signup.complete_signup(
+                session,
+                settings,
+                token=body.signup_token,
+                full_name=body.full_name,
+                password=body.password,
+                now=datetime.now(UTC),
+            )
     except WeakPasswordError as error:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from error
     except signup.SignupError as error:

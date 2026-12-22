@@ -11,6 +11,7 @@ Security properties:
 * The right code yields a short-lived signup token, which creates one account only once.
 """
 
+import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from uuid import uuid4
@@ -246,7 +247,7 @@ async def complete_signup(
         email=claims.email,
         full_name=full_name.strip(),
         role=UserRole.ADMIN,
-        hashed_password=hash_password(password),
+        hashed_password=await asyncio.to_thread(hash_password, password),
     )
     session.add(user)
     verification.consumed_at = now

@@ -41,6 +41,9 @@ class PlanRun(UUIDPrimaryKey, Timestamps, Base):
     current_stage: Mapped[StageName] = mapped_column(
         pg_enum(StageName, "stage_name"), default=StageName.INGESTION
     )
+    # Goes up with every change a person or the worker makes. Whoever approves or edits says
+    # which version they were looking at, so nobody acts on a plan that has moved on.
+    version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     # Hidden from the company's plans; kept whole (approvals, overrides) and can be restored.
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

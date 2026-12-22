@@ -7,7 +7,7 @@ import { API_URL, SESSION_COOKIE } from "@/lib/server-config";
 // Backend-for-frontend: forwards browser calls to the API with the token from the httpOnly
 // session cookie, so the token never reaches JavaScript and the API needs no CORS for the app.
 
-const FORWARDED_RESPONSE_HEADERS = ["content-type", "content-disposition", "x-request-id"];
+const FORWARDED_RESPONSE_HEADERS = ["content-type", "content-disposition", "retry-after", "x-request-id"];
 
 async function forward(request: NextRequest, ctx: RouteContext<"/api/backend/[...path]">) {
   const { path } = await ctx.params;

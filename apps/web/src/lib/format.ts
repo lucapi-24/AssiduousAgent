@@ -38,6 +38,12 @@ export function parseDriverInput(unit: Driver["unit"], input: string): string | 
 }
 
 /** "cash_from_operations" → "Cash from operations". */
+/** What a person whose work is queued needs to know: that it is safe, and how long the line is. */
+export function waitingText(jobsAhead: number | null | undefined): string {
+  if (!jobsAhead) return "Next in line";
+  return `Waiting: ${jobsAhead} job${jobsAhead > 1 ? "s" : ""} ahead`;
+}
+
 export function humanise(key: string): string {
   const text = key.replace(/_/g, " ");
   return text.charAt(0).toUpperCase() + text.slice(1);

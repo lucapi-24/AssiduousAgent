@@ -17,7 +17,14 @@ from agents.report import Deck, render
 from agents.report.stage import Section
 from agents.workbook import WorkbookError
 from agents.workbook import build as build_workbook
-from assiduous_api.api.deps import CompanyDep, CurrentUser, EditorUser, QueueDep, SessionDep
+from assiduous_api.api.deps import (
+    CompanyDep,
+    CurrentUser,
+    EditorUser,
+    HeavyGate,
+    QueueDep,
+    SessionDep,
+)
 from assiduous_api.api.schemas import (
     ApproveRequest,
     DriverOut,
@@ -26,6 +33,7 @@ from assiduous_api.api.schemas import (
     EventOut,
     ForecastOverrideIn,
     HistoricalOverrideIn,
+    PlanChange,
     PlanRunDetail,
     PlanRunOut,
     ReportNarrativeIn,
@@ -44,7 +52,7 @@ from assiduous_api.models import (
     RunStatus,
     StageRun,
 )
-from assiduous_api.services import planning
+from assiduous_api.services import jobs, planning
 from fin_engine import DRIVER_SPECS, DriverKey
 
 router = APIRouter(tags=["plans"])
@@ -72,12 +80,20 @@ def _conflict(exc: planning.PlanError) -> HTTPException:
 async def _detail(session: SessionDep, run: PlanRun) -> PlanRunDetail:
     latest = await planning.latest_attempts(session, run.id)
     stages = [StageRunOut.model_validate(latest[s]) for s in PIPELINE if s in latest]
-    return PlanRunDetail(**PlanRunOut.model_validate(run).model_dump(), stages=stages)
+    return PlanRunDetail(**(await _summary(session, run)).model_dump(), stages=stages)
 
 
-async def _enqueue(queue: QueueDep, stage_run: StageRun | None) -> None:
-    if stage_run is not None:
-        await queue.enqueue_job(planning.STAGE_JOB, str(stage_run.id))
+async def _summary(session: SessionDep, run: PlanRun) -> PlanRunOut:
+    out = PlanRunOut.model_validate(run)
+    if run.status is RunStatus.PENDING:
+        waiting = await session.scalar(
+            select(StageRun.id).where(
+                StageRun.plan_run_id == run.id, StageRun.status == RunStatus.PENDING
+            )
+        )
+        if waiting is not None:
+            out.jobs_ahead = (await jobs.jobs_ahead(session)).get(waiting)
+    return out
 
 
 @router.post(
@@ -94,7 +110,7 @@ async def start_plan_run(
     except planning.PlanError as exc:
         raise _conflict(exc) from exc
     await session.commit()
-    await _enqueue(queue, stage_run)
+    await jobs.ring(queue)
     run = await session.get(PlanRun, stage_run.plan_run_id)
     assert run is not None  # noqa: S101 - just created
     return await _detail(session, run)
@@ -117,6 +133,7 @@ async def archive_plan_run(
     run: PlanRunDep, body: ArchiveRequest, _user: EditorUser, session: SessionDep
 ) -> PlanRunOut:
     """Hide a plan from the company's plans (or restore it). Nothing in it is deleted."""
+    await planning.begin_change(session, run, None)
     if body.archived and run.archived_at is None:
         run.archived_at = datetime.now(UTC)
     elif not body.archived:
@@ -129,6 +146,13 @@ async def archive_plan_run(
 async def plan_run_detail(run: PlanRunDep, session: SessionDep) -> PlanRunDetail:
     """The run and the latest attempt of each stage, with its output, checks and warnings."""
     return await _detail(session, run)
+
+
+@router.get("/plan-runs/{plan_run_id}/state")
+async def plan_run_state(run: PlanRunDep, session: SessionDep) -> PlanRunOut:
+    """The run without its stages: a few hundred bytes to poll. Load the rest when ``version``
+    changes."""
+    return await _summary(session, run)
 
 
 @router.get("/plan-runs/{plan_run_id}/stages/{stage}/events")
@@ -156,12 +180,17 @@ async def approve_stage(
     """Approve the stage under review; the next stage starts in the background."""
     try:
         following = await planning.approve(
-            session, run, user, accept_failed_checks=body.accept_failed_checks
+            session,
+            run,
+            user,
+            accept_failed_checks=body.accept_failed_checks,
+            seen_version=body.seen_version,
         )
     except planning.PlanError as exc:
         raise _conflict(exc) from exc
     await session.commit()
-    await _enqueue(queue, following)
+    if following is not None:
+        await jobs.ring(queue)
     return await _detail(session, run)
 
 
@@ -174,17 +203,21 @@ async def override_historical(
     queue: QueueDep,
 ) -> PlanRunDetail:
     """Set one line of one year; the historicals are rebuilt and later stages become stale."""
-    stage_run = await planning.override_historical(
-        session,
-        run,
-        user,
-        line=body.line,
-        period_end=body.period_end,
-        value=body.value,
-        reason=body.reason,
-    )
+    try:
+        await planning.override_historical(
+            session,
+            run,
+            user,
+            line=body.line,
+            period_end=body.period_end,
+            value=body.value,
+            reason=body.reason,
+            seen_version=body.seen_version,
+        )
+    except planning.PlanError as exc:
+        raise _conflict(exc) from exc
     await session.commit()
-    await _enqueue(queue, stage_run)
+    await jobs.ring(queue)
     return await _detail(session, run)
 
 
@@ -193,16 +226,21 @@ async def override_historical(
     status_code=status.HTTP_202_ACCEPTED,
     responses={409: {"description": "Running, or the previous stage is not approved"}},
 )
-async def rerun_stage(
-    run: PlanRunDep, stage: StageName, user: EditorUser, session: SessionDep, queue: QueueDep
+async def rerun_stage(  # noqa: PLR0917 - FastAPI dependencies
+    run: PlanRunDep,
+    stage: StageName,
+    user: EditorUser,
+    session: SessionDep,
+    queue: QueueDep,
+    body: PlanChange | None = None,
 ) -> PlanRunDetail:
     """Run a stage again (it failed, went stale after an override, or to retry the model)."""
     try:
-        stage_run = await planning.rerun(session, run, stage)
+        await planning.rerun(session, run, stage, seen_version=body.seen_version if body else None)
     except planning.PlanError as exc:
         raise _conflict(exc) from exc
     await session.commit()
-    await _enqueue(queue, stage_run)
+    await jobs.ring(queue)
     return await _detail(session, run)
 
 
@@ -220,7 +258,7 @@ async def override_forecast(
 ) -> PlanRunDetail:
     """Set a forecast input for one year or every year; the forecast is rebuilt with it."""
     try:
-        stage_run = await planning.override_forecast(
+        await planning.override_forecast(
             session,
             run,
             user,
@@ -228,11 +266,12 @@ async def override_forecast(
             year=body.year,
             value=body.value,
             reason=body.reason,
+            seen_version=body.seen_version,
         )
     except planning.PlanError as exc:
         raise _conflict(exc) from exc
     await session.commit()
-    await _enqueue(queue, stage_run)
+    await jobs.ring(queue)
     return await _detail(session, run)
 
 
@@ -250,7 +289,7 @@ async def override_scenario(
 ) -> PlanRunDetail:
     """Set an input of the upside or downside case; the scenarios are rebuilt with it."""
     try:
-        stage_run = await planning.override_forecast(
+        await planning.override_forecast(
             session,
             run,
             user,
@@ -259,11 +298,12 @@ async def override_scenario(
             value=body.value,
             reason=body.reason,
             scenario=body.scenario,
+            seen_version=body.seen_version,
         )
     except planning.PlanError as exc:
         raise _conflict(exc) from exc
     await session.commit()
-    await _enqueue(queue, stage_run)
+    await jobs.ring(queue)
     return await _detail(session, run)
 
 
@@ -333,7 +373,13 @@ async def override_driver(
 ) -> list[DriverOut]:
     try:
         await planning.override_driver(
-            session, run, user, key=driver, value=body.value, reason=body.reason
+            session,
+            run,
+            user,
+            key=driver,
+            value=body.value,
+            reason=body.reason,
+            seen_version=body.seen_version,
         )
     except planning.PlanError as exc:
         raise _conflict(exc) from exc
@@ -370,12 +416,14 @@ def _attachment(content: bytes, media_type: str, company: str, what: str, day: d
         409: {"description": "The forecast has not been built, or it must run again"},
     },
 )
-async def download_model(run: PlanRunDep, session: SessionDep) -> Response:
+async def download_model(run: PlanRunDep, session: SessionDep, gate: HeavyGate) -> Response:
     """The model as an Excel workbook with live formulas: every case, or the base case alone
     until the scenarios have run."""
     try:
         source = await planning.model_source(session, run)
-        content = await asyncio.to_thread(build_workbook, source)
+        await session.commit()  # frees the connection while the file is built
+        async with gate.enter():
+            content = await asyncio.to_thread(build_workbook, source)
     except planning.PlanError as exc:
         raise _conflict(exc) from exc
     except WorkbookError as exc:
@@ -396,7 +444,7 @@ async def download_model(run: PlanRunDep, session: SessionDep) -> Response:
         409: {"description": "The report has not been built"},
     },
 )
-async def download_report(run: PlanRunDep, session: SessionDep) -> Response:
+async def download_report(run: PlanRunDep, session: SessionDep, gate: HeavyGate) -> Response:
     """The board deck as PowerPoint, drawn from the latest report (under review or approved)."""
     current = (await planning.latest_attempts(session, run.id)).get(StageName.REPORT)
     if (
@@ -406,7 +454,10 @@ async def download_report(run: PlanRunDep, session: SessionDep) -> Response:
     ):
         raise HTTPException(status.HTTP_409_CONFLICT, "The report has not been built")
     deck = Deck.model_validate(current.output["payload"]["deck"])
-    return _attachment(render(deck), PPTX, deck.company, "board-report", deck.prepared_on)
+    await session.commit()  # frees the connection while the file is built
+    async with gate.enter():
+        content = await asyncio.to_thread(render, deck)
+    return _attachment(content, PPTX, deck.company, "board-report", deck.prepared_on)
 
 
 @router.put(
@@ -421,7 +472,7 @@ async def edit_report(
     if not changes:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Nothing to change")
     try:
-        await planning.edit_report(session, run, user, changes)
+        await planning.edit_report(session, run, user, changes, seen_version=body.seen_version)
     except planning.PlanError as exc:
         raise _conflict(exc) from exc
     await session.commit()

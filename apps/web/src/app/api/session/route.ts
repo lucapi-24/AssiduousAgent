@@ -14,12 +14,23 @@ export async function POST(request: NextRequest) {
   if (typeof email !== "string" || typeof password !== "string") {
     return NextResponse.json({ detail: "E-mail and password are required" }, { status: 422 });
   }
+  const headers = new Headers({ "Content-Type": "application/json" });
+  // Lets the API limit guesses per client. Trusted only where FORWARDED_ALLOW_IPS allows it.
+  const forwardedFor = request.headers.get("x-forwarded-for");
+  if (forwardedFor) headers.set("X-Forwarded-For", forwardedFor);
   const response = await fetch(`${API_URL}/api/v1/auth/login`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers,
     body: JSON.stringify({ email, password }),
     cache: "no-store",
   }).catch(() => null);
+  if (response?.status === 429 || response?.status === 503) {
+    const retryAfter = response.headers.get("retry-after") ?? "30";
+    return NextResponse.json(
+      { detail: `Too many attempts. Try again in ${retryAfter} seconds` },
+      { status: response.status, headers: { "Retry-After": retryAfter } },
+    );
+  }
   if (!response?.ok) {
     const status = response?.status === 401 ? 401 : 502;
     const detail = status === 401 ? "Invalid e-mail or password" : "Login service unavailable";

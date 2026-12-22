@@ -56,6 +56,7 @@ from assiduous_api.models import (
     StageRun,
     User,
 )
+from assiduous_api.services import jobs
 from assiduous_api.services.consolidation import fact_schema
 from fin_engine import DRIVER_SPECS, Driver, DriverKey, Line, Method, Override, Target
 from fin_engine.forecast import Input, check_input
@@ -63,7 +64,6 @@ from fin_engine.scenarios import ScenarioName
 
 log = structlog.get_logger()
 MAX_ERROR_CHARS = 2000
-STAGE_JOB = "run_plan_stage"
 # Stages the worker can run today; later ones are added as they are implemented.
 RUNNABLE = (
     StageName.HISTORICALS,
@@ -291,6 +291,32 @@ async def _reviewed_drivers(
     ]
 
 
+# --- Changes by people -----------------------------------------------------------------------
+
+
+class ChangedMeanwhileError(PlanError):
+    """The plan is no longer the one the person was looking at."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "Someone else, or the agents, changed this plan while you had it open. "
+            "It has been refreshed: check it and try again"
+        )
+
+
+async def begin_change(session: AsyncSession, run: PlanRun, seen_version: int | None) -> None:
+    """Every change to a plan starts here: one at a time, on the version the person saw.
+
+    The row stays locked until the caller commits, so a second person waits a few milliseconds
+    and then reads what the first one left. ``seen_version`` is None for callers that did not
+    look at the plan first (scripts); they still go one at a time.
+    """
+    await session.refresh(run, with_for_update=True)
+    if seen_version is not None and seen_version != run.version:
+        raise ChangedMeanwhileError
+    run.version += 1
+
+
 # --- Run state -------------------------------------------------------------------------------
 
 
@@ -308,22 +334,65 @@ async def _new_attempt(session: AsyncSession, run: PlanRun, stage: StageName) ->
         )
     )
     attempt = StageRun(plan_run_id=run.id, stage=stage, attempt=(previous or 0) + 1)
+    await _mark_later_stale(session, run, stage)
+    await _drop_unfinished(session, run.id, stage)
     session.add(attempt)
     run.current_stage = stage
     run.status = RunStatus.PENDING
-    await _mark_later_stale(session, run.id, stage)
     await session.flush()
     return attempt
 
 
-async def _mark_later_stale(session: AsyncSession, plan_run_id: UUID, stage: StageName) -> None:
+async def _queue_attempt(session: AsyncSession, run: PlanRun, stage: StageName) -> StageRun:
+    """A new attempt and the job that will run it, saved together."""
+    attempt = await _new_attempt(session, run, stage)
+    organisation_id = await session.scalar(
+        select(Company.organisation_id).where(Company.id == run.company_id)
+    )
+    assert organisation_id is not None  # noqa: S101 - foreign key
+    await jobs.submit(session, organisation_id, stage_run_id=attempt.id)
+    return attempt
+
+
+async def _drop_unfinished(session: AsyncSession, plan_run_id: UUID, stage: StageName) -> None:
+    """A newer attempt replaces one still waiting or running: its result would be out of date."""
+    current = (await latest_attempts(session, plan_run_id)).get(stage)
+    if current is not None and current.status in {RunStatus.PENDING, RunStatus.RUNNING}:
+        current.status = RunStatus.STALE
+        await jobs.cancel_stage_jobs(session, [current.id])
+
+
+async def _mark_later_stale(session: AsyncSession, run: PlanRun, stage: StageName) -> None:
     later = PIPELINE[PIPELINE.index(stage) + 1 :]
-    for stage_run in (await latest_attempts(session, plan_run_id)).values():
+    unfinished = []
+    for stage_run in (await latest_attempts(session, run.id)).values():
         if stage_run.stage in later and stage_run.status is not RunStatus.STALE:
+            if stage_run.status in {RunStatus.PENDING, RunStatus.RUNNING}:
+                unfinished.append(stage_run.id)
             stage_run.status = RunStatus.STALE
+    if unfinished:
+        run.status = RunStatus.STALE  # nobody is working on it any more
+        await jobs.cancel_stage_jobs(session, unfinished)
 
 
 async def start_run(session: AsyncSession, company: Company, user: User) -> StageRun:
+    # Two clicks, or two people, must not start the same plan twice.
+    await session.refresh(company, with_for_update=True)
+    starting = await session.scalar(
+        select(StageRun.id)
+        .join(PlanRun)
+        .where(
+            PlanRun.company_id == company.id,
+            PlanRun.archived_at.is_(None),
+            StageRun.stage == StageName.HISTORICALS,
+            StageRun.attempt == 1,
+            StageRun.status.in_([RunStatus.PENDING, RunStatus.RUNNING]),
+        )
+        .limit(1)
+    )
+    if starting is not None:
+        msg = "A plan for this company is already starting"
+        raise PlanError(msg)
     processed = await session.scalar(
         select(func.count())
         .select_from(Document)
@@ -339,13 +408,19 @@ async def start_run(session: AsyncSession, company: Company, user: User) -> Stag
     run = PlanRun(company_id=company.id, created_by_id=user.id)
     session.add(run)
     await session.flush()
-    return await _new_attempt(session, run, StageName.HISTORICALS)
+    return await _queue_attempt(session, run, StageName.HISTORICALS)
 
 
 async def approve(
-    session: AsyncSession, run: PlanRun, user: User, *, accept_failed_checks: bool
+    session: AsyncSession,
+    run: PlanRun,
+    user: User,
+    *,
+    accept_failed_checks: bool,
+    seen_version: int | None = None,
 ) -> StageRun | None:
     """Approve the current stage; returns the next stage's attempt when it can run."""
+    await begin_change(session, run, seen_version)
     current = (await latest_attempts(session, run.id)).get(run.current_stage)
     if current is None or current.status is not RunStatus.AWAITING_REVIEW:
         msg = f"{run.current_stage} is not awaiting review"
@@ -366,11 +441,14 @@ async def approve(
         run.current_stage = following
         run.status = RunStatus.PENDING  # waits until the stage is implemented
         return None
-    return await _new_attempt(session, run, following)
+    return await _queue_attempt(session, run, following)
 
 
-async def rerun(session: AsyncSession, run: PlanRun, stage: StageName) -> StageRun:
+async def rerun(
+    session: AsyncSession, run: PlanRun, stage: StageName, *, seen_version: int | None = None
+) -> StageRun:
     """Run a stage again: after it failed, went stale, or to retry its model calls."""
+    await begin_change(session, run, seen_version)
     if stage not in RUNNABLE:
         msg = f"{stage} cannot run yet"
         raise PlanError(msg)
@@ -386,7 +464,7 @@ async def rerun(session: AsyncSession, run: PlanRun, stage: StageName) -> StageR
     ):
         msg = f"Approve {previous} before running {stage}"
         raise PlanError(msg)
-    return await _new_attempt(session, run, stage)
+    return await _queue_attempt(session, run, stage)
 
 
 async def override_forecast(
@@ -399,12 +477,14 @@ async def override_forecast(
     value: Decimal,
     reason: str,
     scenario: Scenario = Scenario.BASE,
+    seen_version: int | None = None,
 ) -> StageRun:
     """Record an input for one year (or all) and re-run the stage that uses it.
 
     Base inputs belong to the forecast (and make the scenarios stale); upside and downside
     inputs belong to the scenarios stage, which needs an approved forecast.
     """
+    await begin_change(session, run, seen_version)
     latest = await latest_attempts(session, run.id)
     needed, stage = (
         (StageName.ASSUMPTIONS, StageName.FORECAST)
@@ -437,7 +517,7 @@ async def override_forecast(
             user_id=user.id,
         )
     )
-    return await _new_attempt(session, run, stage)
+    return await _queue_attempt(session, run, stage)
 
 
 async def edit_report(
@@ -445,12 +525,15 @@ async def edit_report(
     run: PlanRun,
     user: User,
     changes: dict[Section, str | list[str]],
+    *,
+    seen_version: int | None = None,
 ) -> StageRun:
     """A person's rewrite of the report's words: a new attempt, ready for review at once.
 
     The slides are rebuilt from the approved plan with the edited narrative; numbers cannot be
     edited here (they change through the overrides of earlier stages).
     """
+    await begin_change(session, run, seen_version)
     current = (await latest_attempts(session, run.id)).get(StageName.REPORT)
     if current is None or current.status not in {
         RunStatus.AWAITING_REVIEW,
@@ -494,8 +577,10 @@ async def override_historical(
     period_end: date,
     value: Decimal,
     reason: str,
+    seen_version: int | None = None,
 ) -> StageRun:
     """Record the override and re-run the historicals with it."""
+    await begin_change(session, run, seen_version)
     session.add(
         HistoricalOverride(
             plan_run_id=run.id,
@@ -506,7 +591,7 @@ async def override_historical(
             user_id=user.id,
         )
     )
-    return await _new_attempt(session, run, StageName.HISTORICALS)
+    return await _queue_attempt(session, run, StageName.HISTORICALS)
 
 
 async def override_driver(
@@ -517,7 +602,9 @@ async def override_driver(
     key: DriverKey,
     value: Decimal,
     reason: str,
+    seen_version: int | None = None,
 ) -> Assumption:
+    await begin_change(session, run, seen_version)
     stage_run = (await latest_attempts(session, run.id)).get(StageName.ASSUMPTIONS)
     if stage_run is None or stage_run.status not in {
         RunStatus.AWAITING_REVIEW,
@@ -552,7 +639,7 @@ async def override_driver(
         assumption.baseline = assumption.value
     assumption.value = value
     assumption.method = Method.OVERRIDE.value
-    await _mark_later_stale(session, run.id, StageName.ASSUMPTIONS)
+    await _mark_later_stale(session, run, StageName.ASSUMPTIONS)
     return assumption
 
 
@@ -653,6 +740,7 @@ async def _execute(
         return historicals_output(historicals, records), _check_dicts(h.checks)
 
     if stage_run.stage is StageName.ASSUMPTIONS:
+        await session.commit()  # nothing to save: frees the connection while the model thinks
         result = await run_stage(llm, historicals, records, configs.assumptions)
         await event(
             "drivers_reviewed",
@@ -715,6 +803,7 @@ async def _scenarios(
     configs: StageConfigs,
 ) -> tuple[StageOutput, list[dict[str, Any]]]:
     by_case = await scenario_overrides(session, run.id)
+    await session.commit()  # nothing to save: frees the connection while the model thinks
     result = await run_scenarios(
         llm,
         historicals,
@@ -764,6 +853,20 @@ async def _report(
     return output, output.payload["checks"]
 
 
+Finish = Callable[[AsyncSession], Awaitable[None]]
+
+
+async def _nothing(_session: AsyncSession) -> None:
+    """Used when a stage runs outside the queue (tests)."""
+
+
+async def _still_wanted(session: AsyncSession, run: PlanRun, stage_run: StageRun) -> bool:
+    """Lock the plan and check nobody replaced this attempt while it ran."""
+    await session.refresh(run, with_for_update=True)
+    await session.refresh(stage_run, ["status"])
+    return stage_run.status is RunStatus.RUNNING
+
+
 async def run_plan_stage(
     stage_run_id: UUID,
     *,
@@ -772,19 +875,27 @@ async def run_plan_stage(
     config: AssumptionsConfig,
     forecast_config: ForecastConfig | None = None,
     report_config: ReportConfig | None = None,
+    finish: Finish = _nothing,
 ) -> None:
+    """Run one attempt. ``finish`` closes its job in the transaction that saves the result."""
     configs = StageConfigs(
         config,
         forecast_config or ForecastConfig(model=config.model),
         report_config or ReportConfig(model=config.model),
     )
     async with sessionmaker() as session:
+        run = await session.scalar(
+            select(PlanRun)
+            .where(
+                PlanRun.id
+                == select(StageRun.plan_run_id).where(StageRun.id == stage_run_id).scalar_subquery()
+            )
+            .with_for_update()
+        )
         stage_run = await session.get(StageRun, stage_run_id)
-        if stage_run is None or stage_run.status is not RunStatus.PENDING:
+        if run is None or stage_run is None or stage_run.status is not RunStatus.PENDING:
             log.warning("plan.stage_not_pending", stage_run_id=str(stage_run_id))
             return
-        run = await session.get(PlanRun, stage_run.plan_run_id)
-        assert run is not None  # noqa: S101 - foreign key
         bound = log.bind(stage_run_id=str(stage_run_id), stage=stage_run.stage.value)
 
         async def event(kind: str, payload: dict[str, Any]) -> None:
@@ -795,6 +906,7 @@ async def run_plan_stage(
         stage_run.status = RunStatus.RUNNING
         stage_run.started_at = datetime.now(UTC)
         run.status = RunStatus.RUNNING
+        run.version += 1
         await event("started", {"attempt": stage_run.attempt})
         try:
             output, checks = await _execute(
@@ -802,6 +914,11 @@ async def run_plan_stage(
             )
         except Exception as exc:
             await session.rollback()
+            if not await _still_wanted(session, run, stage_run):
+                bound.info("plan.stage_superseded")
+                return
+            await finish(session)
+            run.version += 1
             stage_run.status = RunStatus.FAILED
             stage_run.error = f"{type(exc).__name__}: {exc}"[:MAX_ERROR_CHARS]
             stage_run.finished_at = datetime.now(UTC)
@@ -810,6 +927,12 @@ async def run_plan_stage(
             bound.exception("plan.stage_failed")
             return
 
+        if not await _still_wanted(session, run, stage_run):
+            await session.rollback()
+            bound.info("plan.stage_superseded")
+            return
+        await finish(session)
+        run.version += 1
         stage_run.output = output.model_dump(mode="json")
         stage_run.checks = checks
         stage_run.status = RunStatus.AWAITING_REVIEW

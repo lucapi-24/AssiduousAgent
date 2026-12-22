@@ -35,6 +35,7 @@ export interface DocumentOut {
   processed_at: string | null;
   archived_at?: string | null; // set aside: plans no longer read it
   extraction_version?: string | null;
+  jobs_ahead?: number | null; // while it waits: how many jobs, of anybody, go first
   extraction_outdated?: boolean; // processed with an earlier extraction: can be reprocessed
 }
 
@@ -137,6 +138,8 @@ export interface PlanRun {
   current_stage: StageId;
   created_at: string;
   archived_at?: string | null; // hidden from the company's plans, can be restored
+  version: number; // goes up with every change; sent back as seen_version when changing the plan
+  jobs_ahead?: number | null; // while its stage waits: how many jobs, of anybody, go first
 }
 
 export interface PlanRunDetail extends PlanRun {

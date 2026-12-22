@@ -18,11 +18,13 @@ from fastapi import (
 )
 from pydantic import BaseModel
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from assiduous_api.api.deps import (
     CompanyDep,
     CurrentUser,
     EditorUser,
+    HeavyGate,
     QueueDep,
     SessionDep,
     SettingsDep,
@@ -30,12 +32,11 @@ from assiduous_api.api.deps import (
 )
 from assiduous_api.api.schemas import DocumentDetail, DocumentOut, EventOut, FactOut, ResolvedFact
 from assiduous_api.models import AgentEvent, Company, Document, DocumentStatus, ExtractedFact
+from assiduous_api.services import jobs
 from assiduous_api.services.consolidation import consolidate
 from docproc import InvalidPdfError, highlighted_page, inspect_pdf
 
 router = APIRouter(tags=["documents"])
-
-INGEST_JOB = "ingest_document"
 
 
 async def get_document(document_id: UUID, user: CurrentUser, session: SessionDep) -> Document:
@@ -65,25 +66,32 @@ async def upload_document(
     settings: SettingsDep,
     storage: StorageDep,
     queue: QueueDep,
+    gate: HeavyGate,
     file: Annotated[UploadFile, File()],
 ) -> DocumentOut:
     max_bytes = settings.max_upload_mb * 1024 * 1024
-    data = await file.read(max_bytes + 1)
-    try:
-        info = await asyncio.to_thread(
-            inspect_pdf, data, max_bytes=max_bytes, max_pages=settings.max_upload_pages
+    await jobs.check_room(session, user.organisation_id, settings.max_waiting_jobs_per_organisation)
+    await session.commit()  # frees the connection while the file is read
+    # The upload is on disk until here; only the files inside the gate are in memory.
+    async with gate.enter():
+        data = await file.read(max_bytes + 1)
+        try:
+            info = await asyncio.to_thread(
+                inspect_pdf, data, max_bytes=max_bytes, max_pages=settings.max_upload_pages
+            )
+        except InvalidPdfError as exc:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+
+        existing = await session.scalar(
+            select(Document.id).where(
+                Document.company_id == company.id, Document.sha256 == info.sha256
+            )
         )
-    except InvalidPdfError as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
-
-    existing = await session.scalar(
-        select(Document.id).where(Document.company_id == company.id, Document.sha256 == info.sha256)
-    )
-    if existing is not None:
-        raise HTTPException(status.HTTP_409_CONFLICT, f"Already uploaded as document {existing}")
-
-    key = storage.new_key(".pdf")
-    await asyncio.to_thread(storage.save, key, data)
+        if existing is not None:
+            raise _already_uploaded()
+        key = storage.new_key(".pdf")
+        await asyncio.to_thread(storage.save, key, data)
+        del data
     document = Document(
         company_id=company.id,
         uploaded_by_id=user.id,
@@ -96,9 +104,20 @@ async def upload_document(
         status=DocumentStatus.UPLOADED,
     )
     session.add(document)
+    try:
+        await session.flush()
+    except IntegrityError as exc:  # the same file, uploaded by two people at once
+        await session.rollback()
+        await asyncio.to_thread(storage.delete, key)
+        raise _already_uploaded() from exc
+    await jobs.submit(session, user.organisation_id, document_id=document.id)
     await session.commit()
-    await queue.enqueue_job(INGEST_JOB, str(document.id))
+    await jobs.ring(queue)
     return DocumentOut.model_validate(document)
+
+
+def _already_uploaded() -> HTTPException:
+    return HTTPException(status.HTTP_409_CONFLICT, "This file is already uploaded")
 
 
 @router.get("/companies/{company_id}/documents")
@@ -106,7 +125,12 @@ async def list_documents(company: CompanyDep, session: SessionDep) -> list[Docum
     rows = await session.scalars(
         select(Document).where(Document.company_id == company.id).order_by(Document.created_at)
     )
-    return [DocumentOut.model_validate(d) for d in rows]
+    documents = [DocumentOut.model_validate(d) for d in rows]
+    if any(d.status is DocumentStatus.UPLOADED for d in documents):
+        ahead = await jobs.jobs_ahead(session)
+        for d in documents:
+            d.jobs_ahead = ahead.get(d.id)
+    return documents
 
 
 @router.get("/documents/{document_id}")
@@ -153,9 +177,11 @@ async def document_file(document: DocumentDep, storage: StorageDep) -> Response:
         404: {"description": "No such page"},
     },
 )
-async def page_preview(
+async def page_preview(  # noqa: PLR0917 - FastAPI dependencies
     document: DocumentDep,
+    session: SessionDep,
     storage: StorageDep,
+    gate: HeavyGate,
     page: Annotated[int, Path(ge=1)],
     quote: Annotated[str, Query(max_length=2000)] = "",
 ) -> Response:
@@ -165,8 +191,10 @@ async def page_preview(
     """
     if document.page_count is None or page > document.page_count:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Page not found")
-    data = await asyncio.to_thread(storage.read, document.storage_key)
-    png, found = await asyncio.to_thread(highlighted_page, data, page, quote)
+    await session.commit()  # frees the connection while the page is drawn
+    async with gate.enter():
+        data = await asyncio.to_thread(storage.read, document.storage_key)
+        png, found = await asyncio.to_thread(highlighted_page, data, page, quote)
     return Response(
         content=png,
         media_type=_PNG,
@@ -222,20 +250,29 @@ class ReprocessRequest(BaseModel):
 
 
 @router.post("/documents/{document_id}/reprocess", status_code=status.HTTP_202_ACCEPTED)
-async def reprocess_document(
+async def reprocess_document(  # noqa: PLR0917 - FastAPI dependencies
     document: DocumentDep,
     body: ReprocessRequest,
-    _user: EditorUser,
+    user: EditorUser,
     session: SessionDep,
+    settings: SettingsDep,
     queue: QueueDep,
 ) -> DocumentOut:
     """Run ingestion again, e.g. to restore a document the classifier discarded."""
+    await session.refresh(document, with_for_update=True)  # two people may click at once
     if document.status in {DocumentStatus.UPLOADED, DocumentStatus.PROCESSING}:
         raise HTTPException(status.HTTP_409_CONFLICT, "Document is already being processed")
+    await jobs.check_room(session, user.organisation_id, settings.max_waiting_jobs_per_organisation)
     document.status = DocumentStatus.UPLOADED
     document.error = None
+    await jobs.submit(
+        session,
+        user.organisation_id,
+        document_id=document.id,
+        options={"force_relevant": body.force_relevant},
+    )
     await session.commit()
-    await queue.enqueue_job(INGEST_JOB, str(document.id), force_relevant=body.force_relevant)
+    await jobs.ring(queue)
     return DocumentOut.model_validate(document)
 
 

@@ -79,7 +79,7 @@ sudo docker start assiduous-api-1 assiduous-worker-1
 must keep working with the previous version (add first, remove in a later release).
 
 **Interrupted work.** On a deploy the worker takes no new jobs and has 5 minutes to finish the
-ones in hand. The site is down for a few seconds while the containers are replaced.
+ones in hand; anything left goes back to the queue for the new worker. The site is down for a few seconds while the containers are replaced.
 
 ## Another project on the same VM
 

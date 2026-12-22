@@ -11,6 +11,7 @@ class Storage(Protocol):
     def new_key(self, suffix: str) -> str: ...
     def save(self, key: str, data: bytes) -> None: ...
     def read(self, key: str) -> bytes: ...
+    def delete(self, key: str) -> None: ...
 
 
 class LocalStorage:
@@ -39,3 +40,6 @@ class LocalStorage:
 
     def read(self, key: str) -> bytes:
         return self._path(key).read_bytes()
+
+    def delete(self, key: str) -> None:
+        self._path(key).unlink(missing_ok=True)

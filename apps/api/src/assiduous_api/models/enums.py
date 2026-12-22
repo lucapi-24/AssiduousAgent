@@ -6,6 +6,8 @@ from agents import StageName
 
 __all__ = [
     "DocumentStatus",
+    "JobKind",
+    "JobStatus",
     "RunStatus",
     "Scenario",
     "StageName",
@@ -26,6 +28,19 @@ class DocumentStatus(StrEnum):
     PROCESSED = "processed"
     DISCARDED = "discarded"  # classified as not relevant; can be restored by a person
     FAILED = "failed"
+
+
+class JobKind(StrEnum):
+    DOCUMENT = "document"  # read one uploaded PDF: minutes, and the memory-hungry one (OCR)
+    STAGE = "stage"  # run one stage of a plan: seconds to a minute, mostly waiting for the model
+
+
+class JobStatus(StrEnum):
+    WAITING = "waiting"
+    RUNNING = "running"
+    DONE = "done"
+    FAILED = "failed"
+    CANCELLED = "cancelled"  # superseded by a newer change before it finished
 
 
 class RunStatus(StrEnum):

@@ -4,6 +4,7 @@ import asyncio
 import logging
 import random
 import time
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta, timezone
 from typing import Any
 
@@ -13,7 +14,7 @@ from google.genai import errors, types
 from pydantic import BaseModel, ValidationError
 
 from agents.llm import ContentPart, Effort, LLMError, LLMResult, LLMUsage, TextPart
-from agents.ratelimit import RateLimiter
+from agents.ratelimit import Limiter, RateLimiter
 
 _THINKING = {
     "low": types.ThinkingLevel.LOW,
@@ -98,11 +99,13 @@ class GeminiLLM:
         attempts: int = DEFAULT_ATTEMPTS,
         fallback_model: str | None = None,
         requests_per_minute: int | None = None,
+        limiter: Callable[[str], Limiter] | None = None,
     ) -> None:
         """``fallback_model`` answers when the requested model is busy (503) or stalls.
 
         Google's free tier often runs out of capacity for its newest model while smaller ones
         still answer; retries alternate between both. Usage reports the model that answered.
+        ``limiter`` makes the limiter of a model, to share one between processes.
         """
         self._client = client or genai.Client(
             api_key=api_key, http_options=types.HttpOptions(timeout=int(timeout_s * 1000))
@@ -112,15 +115,20 @@ class GeminiLLM:
         self._fallback = fallback_model
         # Quotas are per model, so each model gets its own limiter, shared by every caller.
         self._rpm = requests_per_minute
-        self._limiters: dict[str, RateLimiter] = {}
+        self._new_limiter = limiter
+        self._limiters: dict[str, Limiter] = {}
         # Models whose daily quota is used up: quota day it happened and the quota id.
         self._spent: dict[str, tuple[date, str]] = {}
 
-    def _limiter(self, model: str) -> RateLimiter | None:
+    def _limiter(self, model: str) -> Limiter | None:
         if self._rpm is None:
             return None
         if model not in self._limiters:
-            self._limiters[model] = RateLimiter(self._rpm, name=model)
+            self._limiters[model] = (
+                self._new_limiter(model)
+                if self._new_limiter
+                else RateLimiter(self._rpm, name=model)
+            )
         return self._limiters[model]
 
     @staticmethod

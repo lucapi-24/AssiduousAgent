@@ -1,9 +1,11 @@
 """Choose the LLM provider by configuration. Agents only see ``StructuredLLM``."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 
 from agents.llm import Effort, StructuredLLM
+from agents.ratelimit import Limiter
 
 Provider = Literal["gemini", "anthropic"]
 
@@ -28,7 +30,7 @@ DEFAULT_CONCURRENCY: dict[Provider, int] = {"gemini": 3, "anthropic": 4}
 DEFAULT_EXTRACT_EFFORT: dict[Provider, Effort] = {"gemini": "low", "anthropic": "medium"}
 
 
-# Requests per minute per Gemini model, shared by every document a process handles. Below the
+# Requests per minute per Gemini model, shared by every document being read. Below the
 # free tier's per-minute quota so calls queue instead of hitting 429 and waiting a minute.
 GEMINI_DEFAULT_RPM = 8
 # Answers when the default Gemini model is out of capacity (503), a common free-tier failure.
@@ -41,6 +43,7 @@ def build_llm(
     *,
     fallback_model: str | None = None,
     requests_per_minute: int | None = None,
+    limiter: Callable[[str], Limiter] | None = None,
 ) -> StructuredLLM:
     """Imports are local so a deployment only needs the SDK of the provider it uses."""
     if provider == "gemini":
@@ -50,6 +53,7 @@ def build_llm(
             api_key=api_key,
             fallback_model=fallback_model or GEMINI_FALLBACK_MODEL,
             requests_per_minute=requests_per_minute,
+            limiter=limiter,
         )
     try:
         from anthropic import AsyncAnthropic  # noqa: PLC0415

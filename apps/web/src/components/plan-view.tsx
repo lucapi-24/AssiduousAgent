@@ -4,6 +4,7 @@ import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 
 import { api, postJson } from "@/lib/client";
+import { waitingText } from "@/lib/format";
 import { PIPELINE_STAGES } from "@/lib/pipeline";
 import type {
   AssumptionsPayload,
@@ -13,6 +14,7 @@ import type {
   ForecastPayload,
   HistoricalsPayload,
   NarrativeEdit,
+  PlanRun,
   PlanRunDetail,
   ReportPayload,
   ScenarioOverride,
@@ -30,7 +32,7 @@ import { PipelineSteps } from "./pipeline-steps";
 import { ReportView } from "./report-view";
 import { ScenariosView } from "./scenarios-view";
 import { Button, Card, ErrorText, Muted, StatusBadge } from "./ui";
-import { usePoll } from "./use-poll";
+import { IDLE_MS, usePoll } from "./use-poll";
 
 const WORKING = new Set(["pending", "running"]);
 const TABS = ["historicals", "assumptions", "forecast", "scenarios", "report"] as const;
@@ -53,7 +55,16 @@ export function PlanView() {
   const [actionError, setActionError] = useState<string | null>(null);
 
   const { data, error, refresh } = usePoll<PlanData>(
-    async () => {
+    async (previous) => {
+      // The plan with its outputs is big; ask for it only when its version says it changed.
+      if (previous) {
+        const now = await api<PlanRun>(`/plan-runs/${planId}/state`);
+        if (now.version === previous.run.version) {
+          return now.jobs_ahead === previous.run.jobs_ahead
+            ? previous
+            : { ...previous, run: { ...previous.run, ...now } };
+        }
+      }
       const run = await api<PlanRunDetail>(`/plan-runs/${planId}`);
       const [documents, drivers] = await Promise.all([
         api<DocumentOut[]>(`/companies/${run.company_id}/documents`),
@@ -65,9 +76,11 @@ export function PlanView() {
         drivers,
       };
     },
-    { active: (d) => d.run.stages.some((s) => WORKING.has(s.status)) },
+    { active: (d) => d.run.stages.some((s) => WORKING.has(s.status)), idleMs: IDLE_MS },
   );
 
+  // What this person was looking at. The API refuses the change if the plan has moved on.
+  const seen = { seen_version: data?.run.version };
   const act = async (action: () => Promise<unknown>) => {
     setActionError(null);
     try {
@@ -75,6 +88,7 @@ export function PlanView() {
       await refresh();
     } catch (e) {
       setActionError(e instanceof Error ? e.message : "Action failed");
+      void refresh(); // refused because the plan moved on: show where it is now
       throw e;
     }
   };
@@ -92,17 +106,17 @@ export function PlanView() {
   const current = stage(shown);
 
   const overrideHistorical = (o: HistoricalOverride) =>
-    act(() => postJson(`/plan-runs/${planId}/historicals/overrides`, o));
+    act(() => postJson(`/plan-runs/${planId}/historicals/overrides`, { ...o, ...seen }));
   const overrideDriver = (driver: string, value: string, reason: string) =>
-    act(() => postJson(`/plan-runs/${planId}/drivers/${driver}`, { value, reason }, "PUT"));
+    act(() => postJson(`/plan-runs/${planId}/drivers/${driver}`, { value, reason, ...seen }, "PUT"));
   const overrideForecast = (o: ForecastOverride) =>
-    act(() => postJson(`/plan-runs/${planId}/forecast/overrides`, o));
+    act(() => postJson(`/plan-runs/${planId}/forecast/overrides`, { ...o, ...seen }));
   const overrideScenario = (o: ScenarioOverride) =>
-    act(() => postJson(`/plan-runs/${planId}/scenarios/overrides`, o));
+    act(() => postJson(`/plan-runs/${planId}/scenarios/overrides`, { ...o, ...seen }));
   const editReport = (edit: NarrativeEdit) =>
-    act(() => postJson(`/plan-runs/${planId}/report/narrative`, edit, "PUT"));
+    act(() => postJson(`/plan-runs/${planId}/report/narrative`, { ...edit, ...seen }, "PUT"));
   const rerun = (id: StageId) =>
-    act(() => postJson(`/plan-runs/${planId}/stages/${id}/rerun`, {}));
+    act(() => postJson(`/plan-runs/${planId}/stages/${id}/rerun`, seen));
 
   return (
     <>
@@ -135,7 +149,7 @@ export function PlanView() {
       <PipelineSteps statuses={{ ingestion: "processed", ...statuses }} current={run.current_stage} />
       <ErrorText error={actionError} />
       <ApproveBar run={run} onApprove={(accept) =>
-        act(() => postJson(`/plan-runs/${planId}/approve`, { accept_failed_checks: accept }))
+        act(() => postJson(`/plan-runs/${planId}/approve`, { accept_failed_checks: accept, ...seen }))
       } />
 
       <div role="tablist" className="flex flex-wrap gap-1 border-b border-line">
@@ -160,6 +174,7 @@ export function PlanView() {
       {current ? (
         <StagePanel
           stageRun={current}
+          jobsAhead={run.jobs_ahead}
           planId={planId}
           documents={documents}
           drivers={drivers}
@@ -238,6 +253,7 @@ function ApproveBar({
 
 function StagePanel({
   stageRun,
+  jobsAhead,
   planId,
   documents,
   drivers,
@@ -249,6 +265,7 @@ function StagePanel({
   onRerun,
 }: {
   stageRun: StageRun;
+  jobsAhead?: number | null;
   planId: string;
   documents: Record<string, string>;
   drivers: Driver[];
@@ -268,6 +285,7 @@ function StagePanel({
         planId={planId}
         stage={stageRun.stage}
         live={WORKING.has(stageRun.status)}
+        waiting={stageRun.status === "pending"}
       />
       <Card
         title={
@@ -299,7 +317,12 @@ function StagePanel({
             </div>
           )}
         <ErrorText error={stageRun.error} />
-        {WORKING.has(stageRun.status) && <Muted>The agents are working…</Muted>}
+        {stageRun.status === "running" && <Muted>The agents are working…</Muted>}
+        {stageRun.status === "pending" && (
+          <Muted>
+            {waitingText(jobsAhead)}. It starts by itself; you can close this page meanwhile.
+          </Muted>
+        )}
         {payload !== undefined && stageRun.stage === "historicals" && (
           <HistoricalsView
             payload={payload as HistoricalsPayload}

@@ -10,10 +10,17 @@ import logging
 import time
 from collections import deque
 from collections.abc import Callable
+from typing import Protocol
 
 logger = logging.getLogger(__name__)
 
 WINDOW_S = 60.0
+
+
+class Limiter(Protocol):
+    """Waits until one more request may leave. The app passes one shared by every worker."""
+
+    async def acquire(self) -> None: ...
 
 
 class RateLimiter:

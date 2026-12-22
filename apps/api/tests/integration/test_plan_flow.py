@@ -20,7 +20,8 @@ from agents.ingestion.schemas import DocumentType
 from agents.testing import FakeLLM
 from assiduous_api.core.config import Settings
 from assiduous_api.models import Document, DocumentStatus, ExtractedFact, User
-from assiduous_api.services.planning import STAGE_JOB, run_plan_stage
+from assiduous_api.services.jobs import WAKE_JOB, claim_next
+from assiduous_api.services.planning import run_plan_stage
 from fin_engine import DriverKey
 
 from .conftest import FakeQueue, auth, make_user
@@ -92,10 +93,15 @@ async def _company_with_facts(
 async def _run_queued(
     queue: FakeQueue, sessionmaker: async_sessionmaker[AsyncSession], llm: FakeLLM | None = None
 ) -> None:
-    function, args, _ = queue.jobs.pop()
-    assert function == STAGE_JOB
+    assert queue.jobs.pop()[0] == WAKE_JOB
+    claim = await claim_next(sessionmaker)
+    assert claim is not None
     await run_plan_stage(
-        UUID(args[0]), sessionmaker=sessionmaker, llm=llm or FakeLLM(), config=CONFIG
+        claim.target_id,
+        sessionmaker=sessionmaker,
+        llm=llm or FakeLLM(),
+        config=CONFIG,
+        finish=claim.finish,
     )
 
 
@@ -468,6 +474,7 @@ async def test_plans_and_documents_can_be_set_aside_and_restored(
     headers = auth(user, settings)
     company_id = await _company_with_facts(client, sessionmaker, headers, user)
     run_id = (await client.post(f"/companies/{company_id}/plan-runs", headers=headers)).json()["id"]
+    await _run_queued(queue, sessionmaker)  # a second plan can start once this one has
 
     archived = await client.put(
         f"/plan-runs/{run_id}/archived", json={"archived": True}, headers=headers

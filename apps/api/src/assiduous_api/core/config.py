@@ -24,6 +24,29 @@ class Settings(BaseSettings):
     )
     redis_url: RedisDsn = RedisDsn("redis://localhost:6379/0")
 
+    # Connections per process: keep processes x (size + overflow) under Postgres's
+    # max_connections (100 by default).
+    db_pool_size: int = Field(default=5, ge=1, le=50)
+    db_max_overflow: int = Field(default=10, ge=0, le=50)
+    db_pool_timeout_seconds: float = Field(default=10, gt=0, le=60)
+
+    # Work each worker process does at once. Documents (OCR) are what uses memory, so they
+    # have a limit of their own; run more worker processes to do more in parallel.
+    worker_max_jobs: int = Field(default=4, ge=1, le=50)
+    worker_max_documents: int = Field(default=2, ge=1, le=50)
+    # On shutdown, time given to running jobs to end before they go back to the queue.
+    worker_drain_seconds: float = Field(default=5, ge=0, le=3600)
+    # Documents and stages one organisation may have waiting.
+    max_waiting_jobs_per_organisation: int = Field(default=20, ge=1, le=1000)
+    # Uploads, page previews and exports each API process handles at once; others wait briefly.
+    api_heavy_concurrency: int = Field(default=2, ge=1, le=50)
+    api_heavy_wait_seconds: float = Field(default=20, gt=0, le=60)
+
+    # Requests, counted in Redis across every API process.
+    rate_limit_per_user_per_minute: int = Field(default=300, ge=1)
+    login_attempts_per_account_per_15_minutes: int = Field(default=10, ge=1)
+    login_attempts_per_ip_per_15_minutes: int = Field(default=100, ge=1)
+
     jwt_secret: SecretStr = SecretStr(_INSECURE_DEFAULT)
     jwt_algorithm: Literal["HS256"] = "HS256"
     jwt_access_token_ttl_minutes: int = Field(default=30, ge=1, le=24 * 60)
@@ -37,7 +60,7 @@ class Settings(BaseSettings):
     # LLM provider: "gemini" (free tier of Google AI Studio) or "anthropic".
     llm_provider: Literal["gemini", "anthropic"] = "gemini"
     gemini_api_key: SecretStr | None = None
-    # Requests per minute per Gemini model across all jobs of a worker (free tier: keep low).
+    # Requests per minute per Gemini model across every worker (counted in Redis).
     gemini_rpm: int = Field(default=GEMINI_DEFAULT_RPM, ge=1)
     anthropic_api_key: SecretStr | None = None
     # Optional overrides of the provider's default models.

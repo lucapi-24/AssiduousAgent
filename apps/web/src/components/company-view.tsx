@@ -5,6 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useRef, useState, type ReactNode } from "react";
 
 import { api, postJson } from "@/lib/client";
+import { waitingText } from "@/lib/format";
 import { PIPELINE_STAGES, PLAN_SECTIONS } from "@/lib/pipeline";
 import type {
   AgentEvent,
@@ -16,6 +17,7 @@ import type {
 } from "@/lib/types";
 
 import { AgentActivity } from "./agent-activity";
+import { loadEvents } from "./agent-events";
 import { latestPlan } from "./app-shell";
 import { EventsFeed } from "./events-feed";
 import { ForecastSummary } from "./forecast-view";
@@ -23,7 +25,7 @@ import { DownloadIcon } from "./icons";
 import { PipelineSteps } from "./pipeline-steps";
 import { documentFileUrl } from "./source-viewer";
 import { Badge, Button, Card, ErrorText, Muted, StatusBadge } from "./ui";
-import { usePoll } from "./use-poll";
+import { IDLE_MS, usePoll } from "./use-poll";
 
 const BUSY = new Set(["uploaded", "processing"]);
 const WORKING = new Set(["pending", "running"]);
@@ -49,17 +51,22 @@ export function CompanyView() {
   const [showArchived, setShowArchived] = useState(false);
 
   const { data, error, refresh } = usePoll<CompanyData>(
-    async () => {
+    async (previous) => {
       const [company, documents, runs] = await Promise.all([
         api<Company>(`/companies/${companyId}`),
         api<DocumentOut[]>(`/companies/${companyId}/documents`),
         api<PlanRun[]>(`/companies/${companyId}/plan-runs`),
       ]);
       const latest = latestPlan(runs ?? []);
-      const plan = latest ? await api<PlanRunDetail>(`/plan-runs/${latest.id}`) : null;
+      let plan = previous?.plan ?? null;
+      if (!latest) plan = null;
+      else if (plan?.id !== latest.id || plan.version !== latest.version || latest.status === "pending") {
+        plan = await api<PlanRunDetail>(`/plan-runs/${latest.id}`); // big: only when it changed
+      }
       return { company, documents, runs, plan };
     },
     {
+      idleMs: IDLE_MS,
       active: (d) =>
         d.documents.some((doc) => BUSY.has(doc.status)) ||
         !!d.plan?.stages.some((s) => WORKING.has(s.status)),
@@ -216,6 +223,7 @@ export function CompanyView() {
               planId={plan.id}
               stage={current.stage}
               live={WORKING.has(current.status)}
+              waiting={current.status === "pending"}
               detail={stageLabel(current.stage)}
             />
           )}
@@ -258,6 +266,9 @@ export function CompanyView() {
                           <Badge>set aside</Badge>
                         ) : (
                           <StatusBadge status={d.status} />
+                        )}
+                        {d.status === "uploaded" && !d.archived_at && (
+                          <span>{waitingText(d.jobs_ahead)}</span>
                         )}
                         {d.extraction_outdated && !d.archived_at && !BUSY.has(d.status) && (
                           <span title="Processed with an earlier version of the extraction. Reprocess to apply the current one; plans started afterwards use the new figures.">
@@ -460,8 +471,13 @@ function NextStep({
         ? `${checks.length - failed} of ${checks.length} checks passed. Approving it starts the next stage.`
         : "Approving it starts the next stage.";
     } else if (current && WORKING.has(current.status)) {
-      title = `The agents are working on the ${label.toLowerCase()}`;
-      detail = "Follow them under Agent activity; you will review the result here.";
+      const waiting = current.status === "pending";
+      title = waiting
+        ? `In the queue: ${label.toLowerCase()}`
+        : `The agents are working on the ${label.toLowerCase()}`;
+      detail = waiting
+        ? `${waitingText(plan.jobs_ahead)}. It starts by itself.`
+        : "Follow them under Agent activity; you will review the result here.";
     } else {
       title = `Continue with the ${label.toLowerCase()}`;
       detail = "Open the stage to run it again or review it.";
@@ -500,9 +516,10 @@ function NextStep({
 }
 
 function DocumentActivity({ documentId, live }: { documentId: string; live: boolean }) {
-  const { data } = usePoll(() => api<AgentEvent[]>(`/documents/${documentId}/events`), {
-    active: () => live,
-  });
+  const { data } = usePoll<AgentEvent[]>(
+    (previous) => loadEvents(`/documents/${documentId}/events`, previous),
+    { active: () => live },
+  );
   return (
     <div className="mt-2 rounded-lg bg-zinc-50 px-3 py-1">
       <EventsFeed events={data ?? []} />

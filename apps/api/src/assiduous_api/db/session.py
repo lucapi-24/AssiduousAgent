@@ -17,7 +17,11 @@ from assiduous_api.core.config import get_settings
 def get_engine() -> AsyncEngine:
     settings = get_settings()
     return create_async_engine(
-        str(settings.database_url), pool_pre_ping=True, pool_size=5, max_overflow=10
+        str(settings.database_url),
+        pool_pre_ping=True,
+        pool_size=settings.db_pool_size,
+        max_overflow=settings.db_max_overflow,
+        pool_timeout=settings.db_pool_timeout_seconds,
     )
 
 

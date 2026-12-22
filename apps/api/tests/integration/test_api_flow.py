@@ -1,5 +1,3 @@
-from uuid import UUID
-
 import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -21,6 +19,7 @@ from agents.testing import FakeLLM
 from assiduous_api.core.config import Settings
 from assiduous_api.models import UserRole
 from assiduous_api.services.ingestion import run_ingestion
+from assiduous_api.services.jobs import claim_next
 from assiduous_api.services.storage import LocalStorage
 from docproc import Scale
 
@@ -89,7 +88,10 @@ async def test_upload_validates_dedupes_and_enqueues(
     body = first.json()
     assert body["status"] == "uploaded"
     assert body["page_count"] == 3
-    assert queue.jobs == [("ingest_document", (body["id"],), {})]
+    assert queue.jobs == [("wake", (), {})]
+    claim = await claim_next(sessionmaker)
+    assert claim is not None
+    assert str(claim.target_id) == body["id"]
 
     again = await client.post(
         url, files={"file": ("copy.pdf", pdf, "application/pdf")}, headers=headers
@@ -198,12 +200,15 @@ async def test_ingestion_persists_results_and_events(
     )
     document_id = uploaded.json()["id"]
 
+    claim = await claim_next(sessionmaker)
+    assert claim is not None
     await run_ingestion(
-        UUID(document_id),
+        claim.target_id,
         sessionmaker=sessionmaker,
         storage=LocalStorage(settings.storage_dir),
         llm=_scanned_script(),
         config=IngestionConfig(page_image_dpi=50),
+        finish=claim.finish,
     )
 
     assert uploaded.json()["extraction_outdated"] is False  # not processed yet
@@ -254,12 +259,15 @@ async def test_failed_ingestion_is_recorded(
         )
     ).json()["id"]
 
+    claim = await claim_next(sessionmaker)
+    assert claim is not None
     await run_ingestion(
-        UUID(document_id),
+        claim.target_id,
         sessionmaker=sessionmaker,
         storage=LocalStorage(settings.storage_dir),
         llm=FakeLLM(),  # no scripted answers: the first LLM call fails
         config=IngestionConfig(),
+        finish=claim.finish,
     )
 
     detail = (await client.get(f"/documents/{document_id}", headers=headers)).json()

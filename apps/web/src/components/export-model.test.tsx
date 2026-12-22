@@ -11,6 +11,7 @@ function run(statuses: Partial<Record<StageId, RunStatus>>): PlanRunDetail {
     company_id: "company-1",
     status: "awaiting_review",
     current_stage: "forecast",
+  version: 1,
     created_at: "2026-12-22T10:00:00Z",
     stages: Object.entries(statuses).map(([stage, status]) => ({
       id: stage,

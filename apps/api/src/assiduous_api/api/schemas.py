@@ -83,6 +83,8 @@ class DocumentOut(_FromOrm):
     processed_at: datetime | None
     archived_at: datetime | None = None
     extraction_version: str | None = None
+    # While it waits for a worker: how many jobs, of anybody, go before it.
+    jobs_ahead: int | None = None
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -143,6 +145,10 @@ class PlanRunOut(_FromOrm):
     current_stage: StageName
     created_at: datetime
     archived_at: datetime | None = None
+    # Goes up with every change; send it back as ``seen_version`` when approving or editing.
+    version: int
+    # While its current stage waits for a worker: how many jobs, of anybody, go before it.
+    jobs_ahead: int | None = None
 
 
 class StageRunOut(_FromOrm):
@@ -162,12 +168,19 @@ class PlanRunDetail(PlanRunOut):
     stages: list[StageRunOut]
 
 
-class ApproveRequest(BaseModel):
+class PlanChange(BaseModel):
+    """A change to a plan. It is refused (409) if the plan is not at ``seen_version`` any more:
+    somebody else, or the agents, changed it after this person loaded it."""
+
+    seen_version: int | None = Field(default=None, ge=1)
+
+
+class ApproveRequest(PlanChange):
     # Failing checks block approval unless the reviewer explicitly accepts them.
     accept_failed_checks: bool = False
 
 
-class HistoricalOverrideIn(BaseModel):
+class HistoricalOverrideIn(PlanChange):
     line: Line
     period_end: date
     value: Decimal = Field(allow_inf_nan=False)
@@ -177,7 +190,7 @@ class HistoricalOverrideIn(BaseModel):
 _Point = Annotated[str, Field(min_length=1, max_length=400)]
 
 
-class ReportNarrativeIn(BaseModel):
+class ReportNarrativeIn(PlanChange):
     """A rewrite of the report's words; sections left out keep their text."""
 
     model_config = ConfigDict(extra="forbid")
@@ -188,15 +201,15 @@ class ReportNarrativeIn(BaseModel):
     risks: list[_Point] | None = Field(default=None, min_length=1, max_length=5)
 
     def changes(self) -> dict[str, str | list[str]]:
-        return {k: v for k, v in self.model_dump().items() if v is not None}
+        return {k: v for k, v in self.model_dump(exclude={"seen_version"}).items() if v is not None}
 
 
-class DriverOverrideIn(BaseModel):
+class DriverOverrideIn(PlanChange):
     value: Decimal = Field(allow_inf_nan=False, description="Ratios as fractions: 0.25 is 25%")
     reason: str = Field(min_length=3, max_length=2000)
 
 
-class ForecastOverrideIn(BaseModel):
+class ForecastOverrideIn(PlanChange):
     input: Input
     year: str | None = Field(
         default=None,

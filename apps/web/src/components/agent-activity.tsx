@@ -2,10 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { api } from "@/lib/client";
 import type { StageId } from "@/lib/pipeline";
 import type { AgentEvent } from "@/lib/types";
 
+import { loadEvents } from "./agent-events";
 import { EventsFeed } from "./events-feed";
 import { ChevronIcon } from "./icons";
 import { Badge } from "./ui";
@@ -21,11 +21,13 @@ export function AgentActivity({
   planId,
   stage,
   live,
+  waiting = false,
   detail,
 }: {
   planId: string;
   stage: StageId;
   live: boolean;
+  waiting?: boolean; // live, but still in the queue
   detail?: string;
 }) {
   const [chosen, setChosen] = useState<boolean | null>(null);
@@ -41,7 +43,7 @@ export function AgentActivity({
         <ChevronIcon className={`size-4 text-zinc-500 transition ${open ? "" : "-rotate-90"}`} />
         Agent activity
         {detail && <span className="font-normal text-zinc-600">{detail}</span>}
-        {live && <Badge tone="warn">working</Badge>}
+        {live && (waiting ? <Badge>queued</Badge> : <Badge tone="warn">working</Badge>)}
       </button>
       {open && <StageEvents planId={planId} stage={stage} live={live} />}
     </section>
@@ -51,8 +53,8 @@ export function AgentActivity({
 /** The events themselves, loaded only while shown and followed while the stage works. */
 function StageEvents({ planId, stage, live }: { planId: string; stage: StageId; live: boolean }) {
   const box = useRef<HTMLDivElement>(null);
-  const { data } = usePoll(
-    () => api<AgentEvent[]>(`/plan-runs/${planId}/stages/${stage}/events`),
+  const { data } = usePoll<AgentEvent[]>(
+    (previous) => loadEvents(`/plan-runs/${planId}/stages/${stage}/events`, previous),
     { active: () => live, intervalMs: 1500 },
   );
   // The newest event is the last one: keep it in view while the agents work.

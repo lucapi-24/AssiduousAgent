@@ -1,6 +1,6 @@
 """Shared FastAPI dependencies: settings, DB session, current user, storage and job queue."""
 
-from typing import Annotated, Any, Protocol
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import Depends, HTTPException, Request, status
@@ -11,6 +11,8 @@ from assiduous_api.core.config import Settings, get_settings
 from assiduous_api.core.security import InvalidTokenError, decode_access_token
 from assiduous_api.db.session import get_session
 from assiduous_api.models import Company, User, UserRole
+from assiduous_api.services.limits import Gate, RequestLimiter
+from assiduous_api.services.ports import JobQueue
 from assiduous_api.services.storage import LocalStorage, Storage
 
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
@@ -24,9 +26,36 @@ _UNAUTHORIZED = HTTPException(
 )
 
 
+def get_limiter(request: Request) -> RequestLimiter:
+    limiter: RequestLimiter = request.app.state.limiter
+    return limiter
+
+
+LimiterDep = Annotated[RequestLimiter, Depends(get_limiter)]
+
+
+def get_heavy_gate(request: Request) -> Gate:
+    gate: Gate = request.app.state.heavy
+    return gate
+
+
+# Around work that takes real memory or CPU: reading an upload, drawing a page, an export.
+# Commit the session first, so the request does not hold a connection while it waits.
+HeavyGate = Annotated[Gate, Depends(get_heavy_gate)]
+
+
+def get_password_gate(request: Request) -> Gate:
+    gate: Gate = request.app.state.passwords
+    return gate
+
+
+PasswordGate = Annotated[Gate, Depends(get_password_gate)]
+
+
 async def get_current_user(
     session: SessionDep,
     settings: SettingsDep,
+    limiter: LimiterDep,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
 ) -> User:
     if credentials is None:
@@ -35,6 +64,7 @@ async def get_current_user(
         user_id = decode_access_token(credentials.credentials, settings)
     except InvalidTokenError as exc:
         raise _UNAUTHORIZED from exc
+    await limiter.hit(f"user:{user_id}", limit=settings.rate_limit_per_user_per_minute, window_s=60)
     user = await session.get(User, user_id)
     if user is None or not user.is_active:
         raise _UNAUTHORIZED
@@ -70,10 +100,6 @@ def get_storage(settings: SettingsDep) -> Storage:
 
 
 StorageDep = Annotated[Storage, Depends(get_storage)]
-
-
-class JobQueue(Protocol):
-    async def enqueue_job(self, function: str, *args: Any, **kwargs: Any) -> Any: ...
 
 
 def get_queue(request: Request) -> JobQueue:

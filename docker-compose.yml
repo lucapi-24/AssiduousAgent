@@ -11,6 +11,9 @@ x-api-env: &api-env
   LLM_PROVIDER: ${LLM_PROVIDER:-gemini}
   GEMINI_API_KEY: ${GEMINI_API_KEY:-}
   GEMINI_RPM: ${GEMINI_RPM:-8}
+  WORKER_MAX_JOBS: ${WORKER_MAX_JOBS:-4}
+  WORKER_MAX_DOCUMENTS: ${WORKER_MAX_DOCUMENTS:-2}
+  API_HEAVY_CONCURRENCY: ${API_HEAVY_CONCURRENCY:-2}
   ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
   # Sign-up e-mails go to Mailpit (http://localhost:8025) unless SMTP_HOST points elsewhere.
   EMAIL_BACKEND: smtp
@@ -79,6 +82,7 @@ services:
       redis: { condition: service_healthy }
       mailpit: { condition: service_started }
 
+  # More workers, more documents at once: docker compose up --scale worker=3
   worker:
     restart: unless-stopped
     <<: *api-image
