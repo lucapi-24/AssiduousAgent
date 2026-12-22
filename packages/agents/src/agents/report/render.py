@@ -18,7 +18,7 @@ from pptx.oxml.ns import qn
 from pptx.slide import Slide as PptxSlide
 from pptx.util import Emu, Inches, Pt
 
-from agents.report.spec import Chart, ChartKind, Deck, Slide, Table, Tile, Tone
+from agents.report.spec import Chart, ChartKind, Deck, Layout, Slide, Table, Tile, Tone
 
 WIDTH, HEIGHT = Inches(13.333), Inches(7.5)
 MARGIN = Inches(0.5)
@@ -176,18 +176,23 @@ class _Painter:
         if spec.footnote:
             bottom -= Inches(0.2)  # a footnote may take two lines
         side = Inches(4.4)  # bullets column when it shares the row
-        # Without points, the chart takes the full width.
-        chart_width = CONTENT_WIDTH - side - GAP if spec.bullets else CONTENT_WIDTH
-        if spec.table and spec.chart:
+        # Without points, the table or chart takes the full width.
+        width = CONTENT_WIDTH - side - GAP if spec.bullets else CONTENT_WIDTH
+        if spec.table and spec.chart and spec.layout is Layout.SIDE_BY_SIDE:
+            table_width = int(CONTENT_WIDTH * 0.52)
+            self.table(spec.table, MARGIN, top, table_width)
+            left = MARGIN + table_width + GAP
+            self.chart(spec.chart, left, top, CONTENT_WIDTH - table_width - GAP, bottom - top)
+        elif spec.table and spec.chart:
             height = self.table(spec.table, MARGIN, top, CONTENT_WIDTH)
             top += height + GAP
-            self.chart(spec.chart, MARGIN, top, chart_width, bottom - top)
+            self.chart(spec.chart, MARGIN, top, width, bottom - top)
             self.bullets(spec, MARGIN + CONTENT_WIDTH - side, top, side, bottom - top)
         elif spec.table:
-            self.table(spec.table, MARGIN, top, CONTENT_WIDTH - side - GAP)
+            self.table(spec.table, MARGIN, top, width, size=10.5 if spec.bullets else 12.5)
             self.bullets(spec, MARGIN + CONTENT_WIDTH - side, top, side, bottom - top)
         elif spec.chart:
-            self.chart(spec.chart, MARGIN, top, chart_width, bottom - top)
+            self.chart(spec.chart, MARGIN, top, width, bottom - top)
             self.bullets(spec, MARGIN + CONTENT_WIDTH - side, top, side, bottom - top)
         else:
             self.bullets(spec, MARGIN, top, CONTENT_WIDTH, bottom - top, size=15)
@@ -236,9 +241,9 @@ class _Painter:
                 color=t.muted,
             )
 
-    def table(self, spec: Table, left: int, top: int, width: int) -> int:
+    def table(self, spec: Table, left: int, top: int, width: int, *, size: float = 10.5) -> int:
         t = self.t
-        row_height = Inches(0.27)
+        row_height = Inches(0.27 * size / 10.5)
         rows, cols = len(spec.rows) + 1, len(spec.columns)
         height = row_height * rows
         shape = self.s.shapes.add_table(rows, cols, left, top, width, height)
@@ -281,11 +286,15 @@ class _Painter:
                     shaded = forecast is not None and c >= forecast
                     fill(cell, t.shade if shaded else None)
                 para = cell.text_frame.paragraphs[0]
-                numeric = spec.column_weights is None
+                numeric = (
+                    spec.right_aligned
+                    if spec.right_aligned is not None
+                    else spec.column_weights is None
+                )
                 para.alignment = PP_ALIGN.RIGHT if c and numeric else PP_ALIGN.LEFT
                 run = para.add_run()
                 run.text = text
-                self._font(run.font, 10.5, bold=bold, color=color)
+                self._font(run.font, size, bold=bold, color=color)
         if spec.unit_note:
             self.text(
                 left,

@@ -239,19 +239,21 @@ case goes through `POST /plan-runs/{id}/scenarios/overrides` with `"scenario": "
 
 ## Board report (stage 6)
 
-`agents.report` turns the approved plan into a PowerPoint deck of four slides (the brief asks
-for fewer than five):
+`agents.report` turns the approved plan into a PowerPoint deck of four slides, built around
+what the brief asks the report to explain (key assumptions, risks and differences between
+scenarios) in fewer than five pages:
 
 1. **Summary:** revenue and EBITDA in the last forecast year, the base-case funding need and
-   the cash runway as headline figures, revenue against new funding by year, and the summary.
-2. **Historicals and five-year forecast:** the actual years, the budget year and the forecast
-   years (revenue, growth, margins, EBITDA, net income, free cash flow, cash, funding raised)
-   with a revenue and EBITDA chart.
-3. **Scenarios:** base, upside and downside side by side (revenue, EBITDA, funding need, when
-   cash runs out) and cash before new funding by year for each case.
-4. **Runway and funding:** when cash runs out, the base and downside funding need, the key
-   assumptions with who set them and the page of the document they come from, and the
-   funding and risk points.
+   the cash runway as headline figures, a revenue and EBITDA chart, and two summary points.
+2. **Key assumptions:** each base-case input with its value (first and last forecast year
+   when it moves), why it has that value (kept from the actuals, climbing to a management
+   target, a policy default, a judgement or a change made in review) and the page of the
+   document it comes from.
+3. **Differences between scenarios:** the inputs each case moves, with their values in every
+   case, then what each case leads to in the last forecast year (revenue, EBITDA, first year
+   of positive EBITDA, funding need), next to new funding needed to date for each case.
+4. **Risks and funding:** the funding ask as the slide's message, when cash runs out, the
+   base and downside funding need, and up to four risks, each with the page that records it.
 
 - **Code lays out the deck** from the approved stage outputs as stored (historicals, drivers,
   scenarios whose base case is the approved forecast), so the slides say exactly what was

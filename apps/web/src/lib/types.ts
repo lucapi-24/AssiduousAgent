@@ -298,6 +298,7 @@ export interface DeckTable {
   first_forecast_column: number | null;
   unit_note: string;
   column_weights: number[] | null;
+  right_aligned: boolean | null;
 }
 
 export interface DeckChart {
@@ -318,6 +319,7 @@ export interface DeckSlide {
   bullets: string[];
   bullets_title: string;
   footnote: string;
+  layout: "stacked" | "side_by_side";
 }
 
 export interface Deck {

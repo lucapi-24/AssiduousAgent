@@ -16,6 +16,7 @@ from agents.report.spec import (
     Chart,
     ChartKind,
     Deck,
+    Layout,
     Row,
     Series,
     Slide,
@@ -31,6 +32,7 @@ ZERO = D(0)
 THOUSAND = D(1000)
 MILLION = D(1_000_000)
 SCENARIO_ORDER = ("base", "upside", "downside")
+MAX_RISKS = 4
 # Inputs shown as key assumptions, in the order a board reads them.
 KEY_INPUTS = (
     "revenue_growth",
@@ -367,45 +369,6 @@ def _runway_value(case: Case) -> str:
     return f"{months:.1f} months" if months is not None else NONE
 
 
-_KIND_MARK = {"actual": "A", "budget": "B", "forecast": "F"}
-
-
-def _column_header(col: Column) -> str:
-    return f"{col.label} {_KIND_MARK[col.kind]}"
-
-
-def plan_table(f: Figures) -> Table:
-    columns = [*f.history, *f.base]
-    scale = table_scale([c.revenue for c in columns] + [c.cash for c in columns])
-    # Few rows, so the chart below has room: growth, profitability and cash burn. Gross
-    # margin, net income, cash and funding are on the other slides or follow from these.
-    amount_rows = (
-        ("Revenue", "revenue", True),
-        ("EBITDA", "ebitda", True),
-        ("Free cash flow", "free_cash_flow", False),
-    )
-    ratio_rows = (
-        ("Revenue growth", "growth", 1),
-        ("EBITDA margin", "ebitda_margin", 3),
-    )
-    rows = [
-        Row(label=label, cells=[scaled(getattr(c, attr), scale) for c in columns], bold=bold)
-        for label, attr, bold in amount_rows
-    ]
-    for label, attr, position in ratio_rows:
-        rows.insert(position, Row(label=label, cells=[pct(getattr(c, attr)) for c in columns]))
-    budget = f.base[1].label if len(f.base) > 1 else ""
-    return Table(
-        columns=[f"{symbol(f.currency)}{scale.suffix}", *(_column_header(c) for c in columns)],
-        rows=rows,
-        first_forecast_column=1 + len(f.history) + 1,
-        unit_note=(
-            f"{symbol(f.currency)}{scale.suffix}; A actual, B budget ({budget} is planned month "
-            "by month), F forecast; negatives in brackets"
-        ),
-    )
-
-
 def _chart_number_format(scale: Scale) -> str:
     return "#,##0.0" if scale.decimals else "#,##0"
 
@@ -439,57 +402,6 @@ def plan_chart(f: Figures) -> Chart:
     )
 
 
-def funding_chart(f: Figures) -> Chart:
-    """Revenue against the new funding each base-case year needs."""
-    scale = chart_scale([c.revenue for c in f.base] + [c.funding_raised for c in f.base])
-
-    def values(attr: str) -> list[float | None]:
-        return [
-            None if getattr(c, attr) is None else float(getattr(c, attr) / scale.divisor)
-            for c in f.base
-        ]
-
-    return Chart(
-        kind=ChartKind.COLUMNS,
-        title=f"Revenue and new funding, base case ({symbol(f.currency)}{scale.suffix})",
-        categories=[c.label for c in f.base],
-        series=[
-            Series(name="Revenue", values=values("revenue")),
-            Series(name="New funding in year", values=values("funding_raised")),
-        ],
-        number_format=_chart_number_format(scale),
-    )
-
-
-def scenario_table(f: Figures) -> Table:
-    ordered = [f.cases[n] for n in SCENARIO_ORDER]
-    scale = table_scale(
-        [c.amount("peak_funding") for c in ordered] + [c.amount("revenue") for c in ordered]
-    )
-    last = f.last.label
-
-    def row(label: str, cells: list[str], *, bold: bool = False) -> Row:
-        return Row(label=label, cells=cells, bold=bold)
-
-    return Table(
-        columns=[f"{symbol(f.currency)}{scale.suffix}", *(c.label for c in ordered)],
-        rows=[
-            row(f"Revenue {last}", [scaled(c.amount("revenue"), scale) for c in ordered]),
-            row(f"EBITDA {last}", [scaled(c.amount("ebitda"), scale) for c in ordered]),
-            row(
-                "EBITDA positive from",
-                [c.summary.get("ebitda_positive_in") or "Not in plan" for c in ordered],
-            ),
-            row(
-                "Funding need (peak)",
-                [scaled(c.amount("peak_funding"), scale) for c in ordered],
-                bold=True,
-            ),
-        ],
-        unit_note=f"{symbol(f.currency)}{scale.suffix}; negatives in brackets",
-    )
-
-
 def cumulative_funding(columns: Sequence[Column]) -> list[Decimal]:
     """New funding raised from the start of the plan to the end of each year."""
     total, out = ZERO, []
@@ -516,7 +428,7 @@ def scenario_chart(f: Figures) -> Chart:
     )
 
 
-def _citation(plan: ApprovedPlan, fact_ids: Sequence[str]) -> str:
+def citation(plan: ApprovedPlan, fact_ids: Sequence[str]) -> str:
     index = plan.assumptions.get("sources", {})
     for fact_id in fact_ids:
         source = index.get(fact_id)
@@ -529,35 +441,125 @@ def _citation(plan: ApprovedPlan, fact_ids: Sequence[str]) -> str:
     return ""
 
 
+def _shorten(text: str, limit: int = 95) -> str:
+    text = " ".join(text.split()).rstrip(".")
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "\u2026"
+
+
+def _inputs(case: Case) -> dict[str, Mapping[str, Any]]:
+    return {i["key"]: i for i in case.forecast.get("inputs", [])}
+
+
+def describe_values(spec: Mapping[str, Any], currency: str | None) -> str:
+    """One value, or where it starts and ends when it changes over the plan."""
+    values = [D(v["value"]) for v in spec["values"]]
+    first = input_value(values[0], spec["unit"], currency)
+    if len(set(values)) == 1:
+        return first
+    return f"{first} \u2192 {input_value(values[-1], spec['unit'], currency)}"
+
+
+def why(
+    plan: ApprovedPlan, spec: Mapping[str, Any], driver: Mapping[str, Any] | None
+) -> tuple[str, Sequence[str]]:
+    """Why the base case uses this value, in a few words, and the facts that support it."""
+    first = spec["values"][0]
+    origin = first["origin"]
+    sources: Sequence[str] = driver["sources"] if driver else ()
+    target = driver.get("target") if driver else None
+    if origin == "override":
+        reason = (first.get("override") or {}).get("reason") or "no reason given"
+        return f"Changed in review: {reason}", ()
+    if origin == "ramp" and target is not None:
+        level = input_value(D(target["value"]), spec["unit"], plan.scenarios.get("currency"))
+        return f"Climbs to the management target of {level} by {target['year']}", target["sources"]
+    if origin == "default" or driver is None:
+        note = str(first.get("note") or "Policy default").removeprefix("Policy: ")
+        note = note.split("; set ", 1)[0]  # drop how-to-change hints meant for the app
+        return note[:1].upper() + note[1:], ()
+    method = driver.get("method")
+    if method == "historical":
+        basis = driver.get("basis") or []
+        return (f"Keeps the {basis[-1]} actual" if basis else "From the accounts"), sources
+    if method == "override":
+        reason = (driver.get("override") or {}).get("reason") or "no reason given"
+        return f"Changed in review: {reason}", sources
+    prefix = "Analyst judgement" if method == "judgement" else "From the documents"
+    rationale = str(driver.get("rationale") or "")
+    return (f"{prefix}: {rationale}" if rationale else prefix), sources
+
+
 def assumptions_table(plan: ApprovedPlan, f: Figures) -> Table:
-    base_inputs = {i["key"]: i for i in f.cases["base"].forecast.get("inputs", [])}
+    """The key assumptions of the base case: value, why, and where it comes from."""
+    base_inputs = _inputs(f.cases["base"])
     drivers = {d["key"]: d for d in plan.assumptions.get("drivers", [])}
     rows = []
     for key in KEY_INPUTS:
         spec = base_inputs.get(key)
         if spec is None or not spec["values"]:
             continue
-        values = {D(v["value"]) for v in spec["values"]}
-        first = spec["values"][0]
-        shown = input_value(D(first["value"]), spec["unit"], f.currency)
-        driver = drivers.get(key)
-        target: dict[str, Any] | None = driver.get("target") if driver else None
-        sources: list[str] = driver["sources"] if driver else []
-        if first["origin"] == "ramp" and target is not None:
-            level = input_value(D(target["value"]), spec["unit"], f.currency)
-            shown += f" rising to {level} by {target['year']}"
-            sources = target["sources"]
-        elif len(values) > 1:
-            shown += " (varies by year)"
-        origin = _ORIGIN_LABELS.get(first["origin"], first["origin"])
-        if first["origin"] == "driver" and driver is not None:
-            origin = _METHOD_LABELS.get(driver["method"], origin)
-        cited = _citation(plan, sources) if sources else ""
-        rows.append(Row(label=_INPUT_LABELS.get(key, key), cells=[shown, origin, cited or NONE]))
+        reason, sources = why(plan, spec, drivers.get(key))
+        cited = citation(plan, sources) if sources else ""
+        rows.append(
+            Row(
+                label=_INPUT_LABELS.get(key, key),
+                cells=[describe_values(spec, f.currency), _shorten(reason), cited or NONE],
+            )
+        )
     return Table(
-        columns=["Assumption (base case)", "Value", "Set by", "Source"],
+        columns=["Assumption", "Base case", "Why", "Source"],
         rows=rows,
-        column_weights=[3, 2, 3, 4],
+        column_weights=[2.3, 1.9, 5.2, 3],
+    )
+
+
+def scenario_table(f: Figures) -> Table:
+    """What each case assumes differently, then what it leads to."""
+    ordered = [f.cases[n] for n in SCENARIO_ORDER]
+    inputs = [_inputs(c) for c in ordered]
+    adjusted = [a["input"] for c in ordered for a in c.adjustments]
+    changed = [
+        key
+        for key in inputs[0]
+        if any(
+            [v["value"] for v in other[key]["values"]]
+            != [v["value"] for v in inputs[0][key]["values"]]
+            for other in inputs[1:]
+            if key in other
+        )
+    ]
+    keys = list(dict.fromkeys([*adjusted, *changed]))
+    rows = [
+        Row(
+            label=_INPUT_LABELS.get(key, key),
+            cells=[
+                describe_values(case_inputs[key], f.currency) if key in case_inputs else NONE
+                for case_inputs in inputs
+            ],
+        )
+        for key in keys
+        if key in inputs[0]
+    ]
+    last = f.last.label
+    rows += [
+        Row(label=f"Outcome in {last}", cells=["", "", ""], bold=True),
+        Row(label="Revenue", cells=[money(c.amount("revenue"), f.currency) for c in ordered]),
+        Row(label="EBITDA", cells=[money(c.amount("ebitda"), f.currency) for c in ordered]),
+        Row(
+            label="EBITDA positive from",
+            cells=[c.summary.get("ebitda_positive_in") or "Not in plan" for c in ordered],
+        ),
+        Row(
+            label="Funding need",
+            cells=[money(c.amount("peak_funding"), f.currency) for c in ordered],
+            bold=True,
+        ),
+    ]
+    return Table(
+        columns=["", *(c.label for c in ordered)],
+        rows=rows,
+        column_weights=[2.6, 2.1, 2.1, 2.1],
+        right_aligned=True,
     )
 
 
@@ -631,16 +633,48 @@ def code_funding(f: Figures) -> list[str]:
     ]
 
 
-def code_risks(plan: ApprovedPlan) -> list[str]:
-    out = [r["text"] for r in plan.assumptions.get("risks", [])[:2]]
+def cited_risk(plan: ApprovedPlan, risk: Mapping[str, Any]) -> str:
+    """A risk from the documents with the page it comes from."""
+    text = str(risk["text"]).strip().rstrip(".")
+    cited = citation(plan, risk.get("sources", []))
+    return f"{text} ({cited})." if cited else f"{text}."
+
+
+SHORT_RUNWAY_MONTHS = 12
+
+
+def plan_risks(f: Figures) -> list[str]:
+    """Risks the figures themselves show, for when the documents record too few."""
+    base, down = f.cases["base"], f.cases["downside"]
+    out: list[str] = []
+    months = base.amount("runway_months")
+    if months is not None and months < SHORT_RUNWAY_MONTHS:
+        out.append(
+            f"Cash lasts {months:.1f} months without new funding: the raise has to close "
+            f"by {base.summary.get('cash_out_period')}."
+        )
+    if not any(c.summary.get("ebitda_positive_in") for c in f.cases.values()):
+        out.append("EBITDA stays negative in every case, so the plan relies on outside funding.")
+    gap = (down.amount("peak_funding") or ZERO) - (base.amount("peak_funding") or ZERO)
+    if gap > 0:
+        out.append(
+            f"In the downside case the funding need is {money(gap, f.currency)} higher "
+            "than in the base case."
+        )
+    return out
+
+
+def code_risks(plan: ApprovedPlan, f: Figures) -> list[str]:
+    out = [cited_risk(plan, r) for r in plan.assumptions.get("risks", [])[:MAX_RISKS]]
     judgement = [
         _INPUT_LABELS.get(d["key"], d["key"]).lower()
         for d in plan.assumptions.get("drivers", [])
         if d.get("method") == "judgement"
     ]
     if judgement:
-        out.append(f"Set by judgement, not by the documents: {', '.join(judgement)}.")
-    return out or ["No risks were recorded with the approved drivers."]
+        out.append(f"Set by analyst judgement, not by the documents: {', '.join(judgement)}.")
+    out += plan_risks(f)
+    return out[:MAX_RISKS] or ["No risks were recorded with the approved drivers."]
 
 
 # --- The deck --------------------------------------------------------------------------------
@@ -663,19 +697,17 @@ def code_narrative(plan: ApprovedPlan, f: Figures) -> Narrative:
         if need > 0
         else "The plan is funded from existing cash"
     )
-    return Narrative(headline, code_summary(f), code_funding(f), code_risks(plan))
+    return Narrative(headline, code_summary(f), code_funding(f), code_risks(plan, f))
 
 
 def cases_note(f: Figures) -> str:
-    """One line on what the upside and downside change (the steps are in the app)."""
-    keys = dict.fromkeys(
-        a["input"] for name in ("upside", "downside") for a in f.cases[name].adjustments
+    adjusted = any(f.cases[n].adjustments for n in ("upside", "downside"))
+    note = (
+        "Each case moves only the assumptions listed; everything else is the base case"
+        if adjusted
+        else "Upside and downside differ from the base case only by overrides made in review"
     )
-    if not keys:
-        return "Upside and downside differ from the base case only by overrides made in review."
-    moved = [_INPUT_LABELS.get(k, k).lower() for k in keys]
-    listed = ", ".join(moved[:-1]) + f" and {moved[-1]}" if len(moved) > 1 else moved[0]
-    return f"Upside and downside move {listed} up or down from the base case."
+    return f"{note}. Arrows show the first and last forecast year."
 
 
 def margin_trend(f: Figures) -> str:
@@ -687,6 +719,20 @@ def margin_trend(f: Figures) -> str:
         verb = "fall" if last > first else "grow"
         return f"losses {verb} from {pct(-first)} to {pct(-last)} of revenue"
     return f"EBITDA margin moves from {pct(first)} to {pct(last)}"
+
+
+def _assumptions_takeaway(plan: ApprovedPlan, f: Figures) -> str:
+    inputs = _inputs(f.cases["base"])
+    parts = []
+    if "revenue_growth" in inputs:
+        parts.append(f"revenue growth of {describe_values(inputs['revenue_growth'], f.currency)}")
+    if "opex_growth" in inputs:
+        parts.append(
+            f"operating costs growing {describe_values(inputs['opex_growth'], f.currency)} a year"
+        )
+    if not parts:
+        return "The base case runs on the approved drivers below."
+    return f"The base case rests on {' and '.join(parts)}."
 
 
 def _plan_takeaway(f: Figures) -> str:
@@ -702,10 +748,14 @@ def _plan_takeaway(f: Figures) -> str:
 
 def _scenario_takeaway(f: Figures) -> str:
     up, down = f.cases["upside"], f.cases["downside"]
-    return (
+    out = (
         f"Funding need ranges from {money(up.amount('peak_funding'), f.currency)} (upside) to "
-        f"{money(down.amount('peak_funding'), f.currency)} (downside)."
+        f"{money(down.amount('peak_funding'), f.currency)} (downside)"
     )
+    turns = up.summary.get("ebitda_positive_in")
+    if turns and turns != f.first_year("ebitda"):
+        out += f"; only the upside turns EBITDA positive, in {turns}"
+    return out + "."
 
 
 def _checks_note(plan: ApprovedPlan) -> str:
@@ -729,34 +779,35 @@ def build_deck(plan: ApprovedPlan, f: Figures, narrative: Narrative) -> Deck:
                 title=f"{plan.company}: five-year plan and funding",
                 takeaway=narrative.headline,
                 tiles=summary_tiles(f),
-                chart=funding_chart(f),
+                chart=plan_chart(f),
                 bullets=narrative.summary,
                 bullets_title="Summary",
                 footnote="Figures are computed by code from the approved plan. "
                 + _checks_note(plan),
             ),
             Slide(
-                title="Historicals and five-year forecast",
-                takeaway=_plan_takeaway(f),
-                table=plan_table(f),
-                chart=plan_chart(f),
+                title="Key assumptions",
+                takeaway=_assumptions_takeaway(plan, f),
+                table=assumptions_table(plan, f),
+                footnote="Base case. Arrows show the first and last forecast year. Sources are "
+                "pages of the uploaded documents.",
             ),
             Slide(
-                title="Scenarios",
+                title="Differences between scenarios",
                 takeaway=_scenario_takeaway(f),
                 table=scenario_table(f),
                 chart=scenario_chart(f),
+                layout=Layout.SIDE_BY_SIDE,
                 footnote=cases_note(f),
             ),
             Slide(
-                title="Runway and funding",
+                title="Risks and funding",
                 takeaway=narrative.funding[0] if narrative.funding else _funding_takeaway(f),
                 tiles=funding_tiles(f),
-                table=assumptions_table(plan, f),
-                bullets=narrative.risks[:3],
+                bullets=narrative.risks[:MAX_RISKS],
                 bullets_title="Risks",
                 footnote="Funding is sized by the model to keep the cash buffer; it is not "
-                "committed. Sources are pages of the uploaded documents.",
+                "committed.",
             ),
         ],
     )

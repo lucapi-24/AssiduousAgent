@@ -26,6 +26,7 @@ from agents.report.content import (
     Figures,
     Narrative,
     build_deck,
+    citation,
     code_narrative,
     figures,
     margin_trend,
@@ -156,7 +157,10 @@ def facts(plan: ApprovedPlan, f: Figures) -> list[str]:
         )
     )
     out.append("Funding is sized by the model to keep a minimum cash buffer; it is not committed")
-    out += [f"Risk noted in the documents: {r['text']}" for r in plan.assumptions.get("risks", [])]
+    out += [
+        f"Risk R{i} noted in the documents: {r['text']}"
+        for i, r in enumerate(plan.assumptions.get("risks", []), start=1)
+    ]
     out += [
         "Driver set by analyst judgement, not stated in the documents: "
         + d["key"].replace("_", " ")
@@ -198,8 +202,22 @@ def _check(text: str, table: Mapping[str, Metric], f: Figures, config: ReportCon
     return rendered
 
 
+def _cite_risk(plan: ApprovedPlan, text: str, risk_id: str | None) -> str:
+    """Add the page of the documented risk the point is about, if it names one."""
+    risks = list(plan.assumptions.get("risks", []))
+    number = (risk_id or "").strip().upper().removeprefix("R")
+    if not number.isdigit() or not 1 <= int(number) <= len(risks):
+        return text
+    cited = citation(plan, risks[int(number) - 1].get("sources", []))
+    return f"{text.rstrip('.')} ({cited})." if cited else text
+
+
 def _review(
-    answer: ReportNarrative, table: Mapping[str, Metric], f: Figures, config: ReportConfig
+    answer: ReportNarrative,
+    table: Mapping[str, Metric],
+    plan: ApprovedPlan,
+    f: Figures,
+    config: ReportConfig,
 ) -> tuple[dict[Section, list[str]], list[str]]:
     sections: dict[Section, list[str]] = {}
     errors: list[str] = []
@@ -209,13 +227,16 @@ def _review(
         "funding": [p.text for p in answer.funding[:1]],  # one sentence: the slide's message
         "risks": [p.text for p in answer.risks[: config.max_points]],
     }
+    risk_ids = [p.risk_id for p in answer.risks[: config.max_points]]
     for section, texts in raw.items():
         kept = []
-        for text in texts:
+        for i, text in enumerate(texts):
             try:
-                kept.append(_check(text, table, f, config))
+                point = _check(text, table, f, config)
             except ValueError as exc:
                 errors.append(f"{section} {text[:80]!r}: {exc}")
+                continue
+            kept.append(_cite_risk(plan, point, risk_ids[i]) if section == "risks" else point)
         sections[section] = kept
     return sections, errors
 
@@ -235,7 +256,7 @@ async def explain(llm: StructuredLLM, result: ReportResult, config: ReportConfig
             effort=config.effort,
         )
         result.usage.append(answer.usage)
-        sections, errors = _review(answer.output, table, result.figures, config)
+        sections, errors = _review(answer.output, table, result.plan, result.figures, config)
         if not errors:
             break
     result.rejected = errors

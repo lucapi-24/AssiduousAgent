@@ -353,7 +353,7 @@ async def _report(
     assert len(payload["deck"]["slides"]) == 4
     assert payload["deck"]["company"] == "Senus PLC"
     assert any(w.startswith("Narrative unavailable") for w in report["output"]["warnings"])
-    sources = payload["deck"]["slides"][3]["table"]["rows"][0]["cells"][2]
+    sources = payload["deck"]["slides"][1]["table"]["rows"][0]["cells"][2]
     assert sources.startswith("Annual report FY2026, p. ")
 
     download = await client.get(f"/plan-runs/{run_id}/report/download", headers=headers)

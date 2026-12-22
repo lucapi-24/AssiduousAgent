@@ -197,8 +197,11 @@ planner agent. Adding a stage means adding a state and its checks, not re-prompt
   words before any file exists, and lets the visual style change without touching content.
 - The model writes words only, under the metric-id rule; each section falls back to sentences
   written by code, so a missing API key or a bad answer degrades the prose, not the report.
-  The forecast and scenario commentary already approved in earlier stages is reused on their
-  slides rather than asked for again.
+- The slides follow the brief's wording (key assumptions, risks, differences between
+  scenarios). Why an assumption has its value comes from the plan itself (its origin: actuals,
+  target ramp, policy, judgement or override), not from the model. Risks the documents record
+  are given to the model with ids (R1...) and code appends their page, so a risk on the slide
+  is cited the same way as an assumption.
 - People edit the narrative, not the numbers. Numbers change through overrides in the stage
   that owns them, which keeps one source of truth and an audit trail per figure.
 

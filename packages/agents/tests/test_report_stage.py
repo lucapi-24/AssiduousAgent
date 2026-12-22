@@ -1,5 +1,6 @@
 import asyncio
 import json
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from io import BytesIO
@@ -30,7 +31,8 @@ from agents.report import (
     stage_output,
 )
 from agents.report.content import document_label
-from agents.report.schemas import ReportNarrative
+from agents.report.schemas import ReportNarrative, RiskPoint
+from agents.report.spec import Layout
 from agents.report.stage import metrics
 from agents.scenarios import run_stage as run_scenarios
 from agents.scenarios import stage_output as scenarios_output
@@ -71,14 +73,14 @@ def _texts(deck: Deck) -> str:
     return json.dumps(deck.model_dump(mode="json"), ensure_ascii=False)
 
 
-def test_deck_has_four_slides_built_from_the_approved_figures(plan: ApprovedPlan) -> None:
+def test_deck_explains_assumptions_risks_and_scenarios(plan: ApprovedPlan) -> None:
     result = build(plan)
     deck = result.deck
-    assert len(deck.slides) == 4
-    assert [s.title for s in deck.slides][1:] == [
-        "Historicals and five-year forecast",
-        "Scenarios",
-        "Runway and funding",
+    assert [s.title for s in deck.slides] == [
+        "Senus PLC: five-year plan and funding",
+        "Key assumptions",
+        "Differences between scenarios",
+        "Risks and funding",
     ]
     base = next(s for s in plan.scenarios["scenarios"] if s["name"] == "base")
     last = base["forecast"]["columns"][-1]
@@ -87,23 +89,33 @@ def test_deck_has_four_slides_built_from_the_approved_figures(plan: ApprovedPlan
     tile = deck.slides[0].tiles[0]
     assert tile.label == f"Revenue {last['label']}"
     assert tile.value == f"€{revenue / 1_000_000:,.2f}m"
-    # The plan table runs from the historical years to the last forecast year.
-    table = deck.slides[1].table
-    assert table is not None
-    assert table.columns[1:3] == ["FY2025 A", "FY2026 A"]
-    assert table.columns[3] == "FY2027 B"
-    assert table.columns[-1] == f"{last['label']} F"
-    assert table.rows[0].cells[-1] == f"{revenue / 1000:,.0f}"
-    # Three cases side by side, and the key assumptions cite the uploaded document.
+    # Key assumptions: value, why, and the page it comes from.
+    assumptions = deck.slides[1].table
+    assert assumptions is not None
+    assert assumptions.columns == ["Assumption", "Base case", "Why", "Source"]
+    growth = assumptions.rows[0]
+    assert growth.label == "Revenue growth"
+    assert growth.cells[1] == "Keeps the FY2026 actual"
+    assert growth.cells[2].startswith("Annual Report FY2026, p. ")
+    buffer = next(r for r in assumptions.rows if r.label == "Minimum cash buffer")
+    assert buffer.cells[1].startswith("Keep one month")
+    equity = next(r for r in assumptions.rows if r.label == "Share funded by equity")
+    assert "set 0%" not in equity.cells[1]  # hints for the app stay out of the deck
+    # Scenarios: what each case changes, then what it leads to.
     scenarios = deck.slides[2].table
     assert scenarios is not None
     assert scenarios.columns[1:] == ["Base", "Upside", "Downside"]
-    assumptions = deck.slides[3].table
-    assert assumptions is not None
-    growth = assumptions.rows[0]
-    assert growth.label == "Revenue growth"
-    assert growth.cells[1] == "From the accounts"
-    assert growth.cells[2].startswith("Annual Report FY2026, p. ")
+    labels = [r.label for r in scenarios.rows]
+    assert labels[:4] == ["Revenue growth", "Gross margin", "Operating cost growth", "Debtor days"]
+    assert labels[4:] == [
+        "Outcome in FY2031",
+        "Revenue",
+        "EBITDA",
+        "EBITDA positive from",
+        "Funding need",
+    ]
+    assert scenarios.rows[0].cells == ["19.2%", "29.2%", "9.2%"]
+    assert deck.slides[2].layout is Layout.SIDE_BY_SIDE
     assert all(o == "code" for o in result.origins.values())
 
 
@@ -120,11 +132,9 @@ def test_charts_say_what_the_tables_say(plan: ApprovedPlan) -> None:
         last = series.values[-1]
         assert last is not None
         assert last == pytest.approx(peaks[series.name], abs=0.01)
-    assert deck.slides[1].chart is not None
-    assert deck.slides[1].chart.title.endswith("(€m)")
-    # The table and chart slides carry no bullet column, so the chart has the full width.
-    assert deck.slides[1].bullets == []
-    assert deck.slides[2].bullets == []
+    summary_chart = deck.slides[0].chart
+    assert summary_chart is not None
+    assert summary_chart.title == "Revenue and EBITDA (€m)"
 
 
 def test_slides_keep_text_short(plan: ApprovedPlan) -> None:
@@ -133,15 +143,26 @@ def test_slides_keep_text_short(plan: ApprovedPlan) -> None:
     funding = deck.slides[3]
     # The funding ask is the slide's message; the points underneath are risks only.
     assert funding.takeaway == result.narrative.funding[0]
-    assert funding.bullets == result.narrative.risks[:3]
+    assert funding.bullets == result.narrative.risks
     assert len(result.narrative.funding) == 1
-    scenarios = deck.slides[2].table
-    assert scenarios is not None
-    assert [r.label for r in scenarios.rows][-1] == "Funding need (peak)"
+    assert deck.slides[1].bullets == []
+    assert deck.slides[2].bullets == []
     # Losses are described by their share of revenue (in this fixture costs outgrow revenue).
-    assert deck.slides[1].takeaway.endswith("losses grow from 68.2% to 156% of revenue.")
+    assert deck.slides[0].tiles[1].note == "losses grow from 68.2% to 156% of revenue"
     assert "€998k" in _texts(deck)
     assert "998,002" not in _texts(deck)
+
+
+def _with_risk(plan: ApprovedPlan) -> ApprovedPlan:
+    fact = next(iter(plan.assumptions["sources"]))
+    risks = [{"text": "Customers may delay orders", "sources": [fact]}]
+    return replace(plan, assumptions={**plan.assumptions, "risks": risks})
+
+
+def test_risks_cite_their_page(plan: ApprovedPlan) -> None:
+    result = build(_with_risk(plan))
+    assert result.narrative.risks[0].startswith("Customers may delay orders (Annual Report ")
+    assert result.deck.slides[3].bullets[0] == result.narrative.risks[0]
 
 
 def test_documents_are_named_for_a_board() -> None:
@@ -186,11 +207,13 @@ async def test_narrative_numbers_are_inserted_by_code(plan: ApprovedPlan) -> Non
         headline=f"The plan needs {{{need}}} of new equity.",
         summary=[point(text="Revenue reaches 2.4 million.")],  # a typed number
         funding=[point(text=f"Raise {{{need}}} from Jul 2026.")],
-        risks=[point(text="Growth may slow.")],
+        risks=[RiskPoint(text="Orders may slip.", risk_id="R1"), RiskPoint(text="Costs.")],
     )
     fixed = typed.model_copy(update={"summary": [point(text="Revenue keeps growing.")]})
     llm = FakeLLM().queue(typed, fixed)
-    result = await run_stage(llm, plan, CONFIG)
+    result = await run_stage(llm, _with_risk(plan), CONFIG)
+    assert result.narrative.risks[0].startswith("Orders may slip (Annual Report FY2026, p. ")
+    assert result.narrative.risks[1] == "Costs."
     assert len(llm.calls) == 2
     assert result.rejected == []
     assert result.narrative.headline.startswith("The plan needs €")
@@ -206,7 +229,7 @@ async def test_sections_the_model_gets_wrong_keep_the_code_text(plan: ApprovedPl
         headline="Needs 12 million.",
         summary=[point(text="Fine words.")],
         funding=[point(text="{M999} soon.")],
-        risks=[point(text="Costs may rise.")],
+        risks=[RiskPoint(text="Costs may rise.")],
     )
     result = await run_stage(FakeLLM().queue(bad, bad), plan, CONFIG)
     code = build(plan).narrative
@@ -245,7 +268,7 @@ def test_rendered_file_is_a_four_slide_deck_with_native_charts(plan: ApprovedPla
     assert deck.slides[0].takeaway in texts[0]
     charts = [s for slide in prs.slides for s in slide.shapes if s.has_chart]
     tables = [s for slide in prs.slides for s in slide.shapes if s.has_table]
-    assert len(charts) == 3
-    assert len(tables) == 3
+    assert len(charts) == 2
+    assert len(tables) == 2
     first_table = tables[0].table
-    assert first_table.cell(1, 0).text == "Revenue"
+    assert first_table.cell(1, 0).text == "Revenue growth"

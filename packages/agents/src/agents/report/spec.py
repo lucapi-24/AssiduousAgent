@@ -47,6 +47,7 @@ class Table(_Frozen):
     first_forecast_column: int | None = None  # index into ``columns`` (shaded by the renderer)
     unit_note: str = ""  # e.g. "€k; FY2027 is the budget year"
     column_weights: list[float] | None = None  # relative widths; equal value columns if unset
+    right_aligned: bool | None = None  # value columns; by default only without column_weights
 
 
 class ChartKind(StrEnum):
@@ -68,6 +69,11 @@ class Chart(_Frozen):
     unit_note: str = ""
 
 
+class Layout(StrEnum):
+    STACKED = "stacked"  # table above the chart
+    SIDE_BY_SIDE = "side_by_side"  # table on the left, chart on the right, full height
+
+
 class Slide(_Frozen):
     title: str
     takeaway: str = Field(description="One sentence: what the board should read from the slide")
@@ -77,6 +83,7 @@ class Slide(_Frozen):
     bullets: list[str] = Field(default_factory=list)
     bullets_title: str = ""
     footnote: str = ""
+    layout: Layout = Layout.STACKED
 
 
 class Deck(_Frozen):

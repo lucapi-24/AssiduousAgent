@@ -131,9 +131,23 @@ function SlidePreview({ slide, number, total }: { slide: DeckSlide; number: numb
           ))}
         </div>
       )}
-      {slide.table && <SlideTable table={slide.table} />}
+      {slide.layout === "side_by_side" && slide.table && slide.chart ? (
+        <div className="grid gap-4 md:grid-cols-2">
+          <SlideTable table={slide.table} />
+          <MiniChart chart={slide.chart} />
+        </div>
+      ) : (
+        <>
+          {slide.table && <SlideTable table={slide.table} />}
+          {slide.chart && slide.bullets.length === 0 && <MiniChart chart={slide.chart} />}
+        </>
+      )}
       <div className="grid gap-4 md:grid-cols-[3fr_2fr]">
-        {slide.chart ? <MiniChart chart={slide.chart} /> : <span />}
+        {slide.chart && slide.layout !== "side_by_side" && slide.bullets.length > 0 ? (
+          <MiniChart chart={slide.chart} />
+        ) : (
+          <span />
+        )}
         {slide.bullets.length > 0 && (
           <section aria-label={slide.bullets_title || "Points"}>
             {slide.bullets_title && <h4 className="mb-1 text-sm font-semibold">{slide.bullets_title}</h4>}
@@ -151,7 +165,7 @@ function SlidePreview({ slide, number, total }: { slide: DeckSlide; number: numb
 }
 
 function SlideTable({ table }: { table: DeckTable }) {
-  const numeric = table.column_weights === null;
+  const numeric = table.right_aligned ?? table.column_weights === null;
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-xs tabular-nums">
