@@ -1,0 +1,23 @@
+# HTTPS entry point. Caddy obtains and renews the certificate for SITE_ADDRESS by itself and
+# redirects http to https.
+{
+	servers {
+		protocols h1 h2
+	}
+}
+
+{$SITE_ADDRESS} {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	# Just above the API's MAX_UPLOAD_MB (25).
+	request_body {
+		max_size 30MB
+	}
+	reverse_proxy web:3000
+}
+
+# Other projects on the same VM: one file each in /opt/assiduous/sites (docs/deployment.md).
+import /etc/caddy/sites/*.caddy

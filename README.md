@@ -31,7 +31,8 @@ report. A person reviews and can override the output of every stage before the n
 | `packages/fin_engine` | Pure-Python deterministic financial engine (statements, checks) |
 | `packages/docproc` | Deterministic PDF processing: validation, text/tables, OCR, amount matching |
 | `packages/agents` | Stage contracts, LLM boundary and the ingestion stage |
-| `docs/adr` | Architecture Decision Records |
+| `deploy` | Production stack for one VM, set-up and deploy scripts |
+| `docs` | Deployment guide and Architecture Decision Records |
 
 Key principles (see `docs/adr/`):
 
@@ -412,6 +413,17 @@ pnpm install && pnpm web:dev     # http://localhost:3000
 - `.dockerignore` keeps local data (`samples/`, `.cache/`, `storage/`, `.env`) and tests out of
   the build context. CI builds both images with layer caching and reports their size.
 
+## Deployment
+
+Every push to `main` that passes the checks is deployed to one Linux VM over SSH: GitHub Actions
+builds the images, runs the production stack on the runner as a smoke test and publishes them;
+the VM pulls them, backs up the database, migrates and switches, and goes back to the previous
+version if the new one is not healthy. Caddy serves HTTPS with automatic certificates.
+
+Set-up, operation and sizing: [docs/deployment.md](docs/deployment.md). Why this way:
+[ADR 4](docs/adr/0004-single-vm-continuous-deployment.md). Files: `deploy/` and
+`.github/workflows/`.
+
 ## Quality
 
 ```bash
@@ -424,8 +436,8 @@ uv run pre-commit install        # run the checks on every commit
 ```
 
 CI (`.github/workflows/ci.yml`) runs lint, strict type checks, tests with coverage, migration
-up/down/drift checks against a real Postgres, the frontend build, Docker image builds, secret
-scanning and a dependency audit. Dependabot keeps dependencies current.
+up/down/drift checks against a real Postgres, the frontend build, Docker image builds with a smoke
+test of the production stack, secret scanning and a dependency audit. Dependabot keeps dependencies current.
 
 ## Security
 

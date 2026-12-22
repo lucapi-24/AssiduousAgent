@@ -1,0 +1,159 @@
+# Production stack for one Linux VM. Started by deploy.sh, which sets IMAGE_PREFIX,
+# IMAGE_TAG and SITES_DIR.
+# Secrets and settings come from /opt/assiduous/.env (template: .env.example).
+# Only Caddy (80/443) is reachable from outside the VM.
+name: assiduous
+
+x-service: &service
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "3" }
+
+# For our own images: they run as non-root and need no Linux capability.
+x-hardened: &hardened
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+# Keys without a value are passed on only when .env sets them; otherwise the app's default applies.
+x-api-env: &api-env
+  ENVIRONMENT: production
+  DATABASE_URL: postgresql+psycopg://assiduous:${POSTGRES_PASSWORD:?}@db:5432/assiduous
+  REDIS_URL: redis://redis:6379/0
+  JWT_SECRET: ${JWT_SECRET:?}
+  JWT_ACCESS_TOKEN_TTL_MINUTES: ${SESSION_MINUTES:-120}
+  CORS_ORIGINS: '["https://${SITE_ADDRESS:?}"]'
+  STORAGE_DIR: /data/storage
+  # The API is reachable only from the web container, which passes on the client address that
+  # Caddy saw (Caddy discards an X-Forwarded-For sent by the client).
+  FORWARDED_ALLOW_IPS: "*"
+  LLM_PROVIDER: ${LLM_PROVIDER:-gemini}
+  GEMINI_API_KEY:
+  GEMINI_RPM:
+  ANTHROPIC_API_KEY:
+  LLM_FAST_MODEL:
+  LLM_STRONG_MODEL:
+  # Concurrency, sized to the machine by bootstrap.sh
+  WORKER_DRAIN_SECONDS: 300  # shorter than the worker's stop_grace_period
+  WORKER_MAX_JOBS:
+  WORKER_MAX_DOCUMENTS:
+  API_HEAVY_CONCURRENCY:
+  DB_POOL_SIZE:
+  DB_MAX_OVERFLOW:
+  SIGNUP_ENABLED: ${SIGNUP_ENABLED:-false}
+  EMAIL_BACKEND: smtp
+  EMAIL_FROM:
+  SMTP_HOST:
+  SMTP_PORT:
+  SMTP_USERNAME:
+  SMTP_PASSWORD:
+  SMTP_SECURITY:
+
+x-api-image: &api-image
+  image: ${IMAGE_PREFIX:?}-api:${IMAGE_TAG:?}
+
+services:
+  caddy:
+    <<: *service
+    image: caddy:2-alpine
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${SITES_DIR:-/opt/assiduous/sites}:/etc/caddy/sites:ro
+      - caddy_data:/data  # certificates: losing them means asking for new ones
+      - caddy_config:/config
+    networks: [edge]
+    depends_on:
+      web: { condition: service_healthy }
+
+  web:
+    <<: [*service, *hardened]
+    image: ${IMAGE_PREFIX:?}-web:${IMAGE_TAG:?}
+    environment:
+      API_URL: http://api:8000
+      SESSION_MAX_AGE_MINUTES: ${SESSION_MINUTES:-120}
+    networks: [edge, app]
+    depends_on:
+      api: { condition: service_healthy }
+
+  api:
+    <<: [*service, *hardened, *api-image]
+    environment: *api-env
+    volumes: [storage:/data/storage]
+    networks: [app, data]
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  worker:
+    <<: [*service, *hardened, *api-image]
+    environment: *api-env
+    command: ["arq", "assiduous_api.worker.WorkerSettings"]
+    init: true  # so that a stop during start-up, before arq listens for it, is not ignored
+    # Lets agents finish the job in hand during a deploy (WorkerSettings.job_completion_wait).
+    stop_grace_period: 330s
+    mem_limit: ${WORKER_MEMORY:-1g}  # OCR of a long scan must not starve the database
+    healthcheck:
+      test: ["CMD", "arq", "--check", "assiduous_api.worker.WorkerSettings"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+      start_interval: 5s
+    volumes: [storage:/data/storage]
+    networks: [app, data]
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  # Run by deploy.sh before the new version starts.
+  migrate:
+    <<: [*hardened, *api-image]
+    profiles: [tools]
+    environment: *api-env
+    working_dir: /app/apps/api
+    command: ["alembic", "upgrade", "head"]
+    healthcheck: { disable: true }
+    networks: [data]
+    depends_on:
+      db: { condition: service_healthy }
+
+  db:
+    <<: *service
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: assiduous
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_DB: assiduous
+    volumes: [pgdata:/var/lib/postgresql/data]
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h localhost -U assiduous -d assiduous"]  # TCP: closed until first-time set-up ends
+      interval: 5s
+      retries: 20
+
+  redis:
+    <<: *service
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]  # queued jobs survive a restart
+    volumes: [redisdata:/data]
+    networks: [data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 20
+
+networks:
+  edge:
+  app:
+  data:
+    internal: true  # no route to the internet for the database and the queue
+
+volumes:
+  pgdata:
+  redisdata:
+  storage:
+  caddy_data:
+  caddy_config:

@@ -111,5 +111,8 @@ class WorkerSettings:
     redis_settings = RedisSettings.from_dsn(str(get_settings().redis_url))
     max_jobs = 4
     job_timeout = 30 * 60  # OCR and extraction of long documents take minutes
+    # On SIGTERM (a deploy) take no new jobs and let the running ones finish for up to 5 minutes.
+    # The container's stop_grace_period must be longer (deploy/compose.yaml).
+    job_completion_wait = 5 * 60
     max_tries = 1  # failures are recorded on the document; a person decides to re-run
     health_check_interval = 60  # heartbeat in Redis, read by `arq --check` (container health)

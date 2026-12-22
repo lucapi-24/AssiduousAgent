@@ -10,7 +10,8 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # A newer push replaces the checks of a pull request, but never stops a deploy half way.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   python:
@@ -74,28 +75,71 @@ jobs:
       - run: pnpm web:test
       - run: pnpm web:build
 
-  docker:
-    name: Docker images
+  images:
+    name: Docker images (build, smoke test, publish)
     runs-on: ubuntu-latest
     needs: [python, web]
-    timeout-minutes: 20
-    strategy:
-      matrix:
-        app: [api, web]
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      prefix: ${{ steps.name.outputs.prefix }}
     steps:
       - uses: actions/checkout@v7
+      - name: Image names
+        id: name
+        run: echo "prefix=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@v4
-      - uses: docker/build-push-action@v7
+      - name: Build the API image
+        uses: docker/build-push-action@v7
         with:
           context: .
-          file: apps/${{ matrix.app }}/Dockerfile
-          push: false
+          file: apps/api/Dockerfile
           load: true
-          tags: assiduous-${{ matrix.app }}:ci
-          cache-from: type=gha,scope=${{ matrix.app }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.app }}
-      - name: Image size
-        run: docker image ls assiduous-${{ matrix.app }}:ci --format '{{.Repository}} {{.Size}}' >> "$GITHUB_STEP_SUMMARY"
+          tags: ${{ steps.name.outputs.prefix }}-api:${{ github.sha }}
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,mode=max,scope=api
+      - name: Build the web image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: apps/web/Dockerfile
+          load: true
+          tags: ${{ steps.name.outputs.prefix }}-web:${{ github.sha }}
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web
+      - name: Image sizes
+        run: docker image ls "$PREFIX-*" --format '{{.Repository}} {{.Size}}' >> "$GITHUB_STEP_SUMMARY"
+        env:
+          PREFIX: ${{ steps.name.outputs.prefix }}
+      # The production stack and the deploy script themselves, on a throwaway machine.
+      - name: Deploy to this runner and smoke-test it
+        env:
+          PREFIX: ${{ steps.name.outputs.prefix }}
+          ASSIDUOUS_ROOT: ${{ runner.temp }}/assiduous
+          SKIP_PULL: "1"
+        run: |
+          mkdir -p "$ASSIDUOUS_ROOT"
+          cat > "$ASSIDUOUS_ROOT/.env" <<EOF
+          SITE_ADDRESS=localhost
+          POSTGRES_PASSWORD=$(openssl rand -hex 24)
+          JWT_SECRET=$(openssl rand -hex 48)
+          EOF
+          deploy/deploy.sh "$PREFIX" "$GITHUB_SHA"
+          # Caddy signs localhost with its own authority, hence --insecure.
+          deploy/smoke-test.sh https://localhost --insecure
+      - name: Publish
+        if: github.event_name == 'push'
+        env:
+          PREFIX: ${{ steps.name.outputs.prefix }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$REGISTRY_TOKEN"
+          docker push --quiet "$PREFIX-api:$GITHUB_SHA"
+          docker push --quiet "$PREFIX-web:$GITHUB_SHA"
 
   security:
     name: Security scans
@@ -111,4 +155,21 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - uses: astral-sh/setup-uv@v7
       - name: Python dependency audit
-        run: uv export --frozen --all-packages --no-hashes --no-emit-workspace > /tmp/req.txt && uvx pip-audit -r /tmp/req.txt
+        # CVE-2026-137940 (Pillow): no fixed release yet, and it needs ImageMath, which we never use.
+        run: |
+          uv export --frozen --all-packages --no-hashes --no-emit-workspace > /tmp/req.txt
+          uvx pip-audit -r /tmp/req.txt --ignore-vuln CVE-2026-137940
+
+  deploy:
+    name: Deploy
+    needs: [images, security]
+    # Off until the VM exists: bootstrap.sh prints the variables to set (docs/deployment.md).
+    if: github.event_name == 'push' && vars.DEPLOY_HOST != ''
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/deploy.yml
+    with:
+      version: ${{ github.sha }}
+    secrets:
+      DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}

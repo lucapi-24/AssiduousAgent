@@ -1,0 +1,66 @@
+name: Deploy
+
+on:
+  # Called by CI for each push to main, once the checks pass and the images are published.
+  workflow_call:
+    inputs:
+      version: { type: string, required: true }
+    secrets:
+      DEPLOY_SSH_KEY: { required: true }
+  # By hand: go back to an earlier version, or apply a change made to .env on the VM.
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Full commit sha to deploy (empty = latest commit of main)
+        type: string
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Production
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: production
+      url: ${{ vars.SITE_URL }}
+    env:
+      VERSION: ${{ inputs.version || github.sha }}
+      TARGET: ${{ vars.DEPLOY_USER || 'deploy' }}@${{ vars.DEPLOY_HOST }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.version || github.sha }}
+      - name: Prepare SSH
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ vars.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          (umask 077 && printf '%s\n' "$SSH_KEY" | tr -d '\r' > ~/.ssh/id_ed25519)
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+      - name: Deploy
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::use the full commit sha"; exit 1; }
+          release="/opt/assiduous/releases/$VERSION"
+          options=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=30)
+          # shellcheck disable=SC2029
+          tar -cz -C deploy compose.yaml Caddyfile deploy.sh |
+            ssh "${options[@]}" "$TARGET" "mkdir -p $release && tar -xz -C $release"
+          # The registry token lives as long as this job and is not stored on the VM.
+          # shellcheck disable=SC2029
+          ssh "${options[@]}" "$TARGET" \
+            "REGISTRY_USER=$GITHUB_ACTOR $release/deploy.sh ghcr.io/${GITHUB_REPOSITORY,,} $VERSION" \
+            <<< "$REGISTRY_TOKEN"
+      - name: Check the public site
+        env:
+          SITE_URL: ${{ vars.SITE_URL }}
+        run: deploy/smoke-test.sh "$SITE_URL"

@@ -177,6 +177,7 @@ def extract_pages(
                 scanned.append(index)
             else:
                 pages[index] = PageContent(index + 1, text.strip(), has_text_layer=False)
+            page.close()  # drops its cached layout: a long report would hold hundreds of MB
 
     if scanned:
         logger.info("OCR of %d scanned pages with %d workers", len(scanned), _ocr_workers())
