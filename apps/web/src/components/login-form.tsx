@@ -3,7 +3,8 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState, type FormEvent } from "react";
 
-import { Button, ErrorText } from "./ui";
+import { PasswordField } from "./password-field";
+import { Button, ErrorText, INPUT } from "./ui";
 
 /** Only same-site relative paths are followed after login (no open redirect). */
 export function safeNext(next: string | null): string {
@@ -44,19 +45,10 @@ export function LoginForm() {
           type="email"
           required
           autoComplete="username"
-          className="min-h-10 rounded-lg border border-zinc-300 px-3 py-2 focus:border-brand focus:outline-2 focus:outline-brand-soft"
+          className={INPUT}
         />
       </label>
-      <label className="flex flex-col gap-1 text-sm">
-        Password
-        <input
-          name="password"
-          type="password"
-          required
-          autoComplete="current-password"
-          className="min-h-10 rounded-lg border border-zinc-300 px-3 py-2 focus:border-brand focus:outline-2 focus:outline-brand-soft"
-        />
-      </label>
+      <PasswordField label="Password" name="password" required autoComplete="current-password" />
       <ErrorText error={error} />
       <Button type="submit" disabled={busy}>
         {busy ? "Signing in…" : "Sign in"}

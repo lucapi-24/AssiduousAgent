@@ -84,6 +84,12 @@ def normalise_email(email: str) -> str:
     return email.strip().lower()
 
 
+def workspace_name(full_name: str) -> str:
+    """Name of the organisation opened for a new person, within the column's 200 characters."""
+    suffix = "'s workspace"
+    return full_name.strip()[: 200 - len(suffix)] + suffix
+
+
 @dataclass(frozen=True)
 class CodeRequested:
     email: OutgoingEmail
@@ -203,11 +209,14 @@ async def complete_signup(
     *,
     token: str,
     full_name: str,
-    organisation_name: str,
     password: str,
     now: datetime,
 ) -> User:
-    """Create the organisation and its first (admin) user. The token works once."""
+    """Create the person's own organisation and its admin user. The token works once.
+
+    The organisation is only the tenant that owns the data, so nobody is asked for it: the
+    companies to model are added inside the app, as many as needed.
+    """
     try:
         claims = decode_signup_token(token, settings)
     except InvalidTokenError as exc:
@@ -229,7 +238,7 @@ async def complete_signup(
         await session.rollback()
         raise EmailTakenError
 
-    organisation = Organisation(name=organisation_name.strip())
+    organisation = Organisation(name=workspace_name(full_name))
     session.add(organisation)
     await session.flush()
     user = User(

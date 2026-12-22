@@ -93,19 +93,13 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/signup/
   const token = store.get(SIGNUP_COOKIE)?.value;
   if (!token) return fail("Your sign-up session has expired. Please start again.", 400);
   const fullName = asText(input.full_name);
-  const organisationName = asText(input.organisation_name);
   const password = asText(input.password);
-  if (!fullName || !organisationName || !password) {
-    return fail("Name, organisation and password are required", 422);
+  if (!fullName || !password) {
+    return fail("Name and password are required", 422);
   }
   const upstream = await callApi(
     "complete",
-    {
-      signup_token: token,
-      full_name: fullName,
-      organisation_name: organisationName,
-      password,
-    },
+    { signup_token: token, full_name: fullName, password },
     request,
   );
   if (!upstream?.ok) {

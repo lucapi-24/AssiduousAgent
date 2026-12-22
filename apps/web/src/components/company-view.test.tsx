@@ -26,7 +26,7 @@ describe("CompanyView upload", () => {
 
   it("opens the file picker from the button and uploads the chosen PDFs", async () => {
     render(<CompanyView />);
-    const button = await screen.findByRole("button", { name: "Upload PDFs" });
+    const button = await screen.findByRole("button", { name: "Upload documents" });
     const input = screen.getByLabelText<HTMLInputElement>("PDF files");
     const click = vi.spyOn(input, "click");
     fireEvent.click(button);
@@ -114,6 +114,11 @@ describe("CompanyView plans and documents", () => {
       if (path === "/plan-runs/p1") return Promise.resolve({ ...run("p1", "2026-12-14T10:00:00Z"), stages: [] });
       return Promise.resolve([]);
     });
+  });
+
+  it("keeps a single upload button once there are documents", async () => {
+    render(<CompanyView />);
+    expect(await screen.findAllByRole("button", { name: /upload/i })).toHaveLength(1);
   });
 
   it("archives a plan, keeps archived ones behind a toggle and flags changed documents", async () => {

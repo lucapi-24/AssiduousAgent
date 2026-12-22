@@ -15,8 +15,9 @@ import type {
   PlanRunDetail,
 } from "@/lib/types";
 
+import { AgentActivity } from "./agent-activity";
 import { latestPlan } from "./app-shell";
-import { EventsFeed, StageEvents } from "./events-feed";
+import { EventsFeed } from "./events-feed";
 import { ForecastSummary } from "./forecast-view";
 import { DownloadIcon } from "./icons";
 import { PipelineSteps } from "./pipeline-steps";
@@ -147,9 +148,12 @@ export function CompanyView() {
   const report = plan?.stages.find((s) => s.stage === "report" && s.output);
   const current = plan?.stages.find((s) => s.stage === plan.current_stage);
 
-  const uploadButton = (variant: "primary" | "secondary", label: string) => (
+  // Only one upload button at a time: the next step while there is nothing else to do, and the
+  // documents card from then on.
+  const uploadIsNextStep = !plan && documents.length === 0;
+  const uploadButton = (variant: "primary" | "secondary") => (
     <Button variant={variant} onClick={() => fileInput.current?.click()} disabled={busy}>
-      {uploading ? "Uploading…" : label}
+      {uploading ? "Uploading…" : "Upload documents"}
     </Button>
   );
 
@@ -194,23 +198,39 @@ export function CompanyView() {
 
       {plan && <PipelineSteps statuses={{ ingestion: "processed", ...statuses }} current={plan.current_stage} />}
 
-      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_19rem]">
+      <div
+        className={`grid items-start gap-5 ${runs.length > 0 ? "xl:grid-cols-[minmax(0,1fr)_19rem]" : ""}`}
+      >
         <div className="flex min-w-0 flex-col gap-5">
           <NextStep
             plan={plan}
-            documents={documents.length}
             processed={processed}
-            uploadButton={uploadButton("primary", "Upload documents")}
+            uploadButton={uploadIsNextStep ? uploadButton("primary") : null}
             onStart={startPlan}
             busy={busy}
             documentsChanged={changedSincePlan}
           />
+          {plan && current && (
+            <AgentActivity
+              key={`${current.stage}-${current.attempt}`}
+              planId={plan.id}
+              stage={current.stage}
+              live={WORKING.has(current.status)}
+              detail={stageLabel(current.stage)}
+            />
+          )}
           {forecast && <ForecastSummary payload={forecast} />}
 
           <section id="documents" className="scroll-mt-6">
-            <Card title="Documents" actions={uploadButton("secondary", "Upload PDFs")}>
+            <Card
+              title="Documents"
+              actions={uploadIsNextStep ? undefined : uploadButton("secondary")}
+            >
               {documents.length === 0 && (
-                <Muted>Upload annual reports, interim results, prospectuses or AGM statements.</Muted>
+                <Muted>
+                  No documents yet. PDFs of annual reports, interim results, prospectuses or AGM
+                  statements.
+                </Muted>
               )}
               <ul className="divide-y divide-zinc-100">
                 {documents.map((d) => (
@@ -284,26 +304,8 @@ export function CompanyView() {
           </section>
         </div>
 
-        <aside aria-label="Agent" className="flex flex-col gap-5">
-          <Card
-            title="Agent"
-            actions={current && <StatusBadge status={current.status} />}
-          >
-            {plan && current ? (
-              <>
-                <p className="mb-1 text-xs font-semibold text-zinc-600">{stageLabel(current.stage)}</p>
-                <StageEvents
-                  key={`${current.stage}-${current.attempt}`}
-                  planId={plan.id}
-                  stage={current.stage}
-                  live={WORKING.has(current.status)}
-                />
-              </>
-            ) : (
-              <Muted>The agents start once you start a plan.</Muted>
-            )}
-          </Card>
-          {runs.length > 0 && (
+        {runs.length > 0 && (
+          <aside aria-label="Plans">
             <Card title="Plans">
               <PlanList
                 runs={activeRuns}
@@ -329,8 +331,8 @@ export function CompanyView() {
                 </div>
               )}
             </Card>
-          )}
-        </aside>
+          </aside>
+        )}
       </div>
     </>
   );
@@ -409,7 +411,6 @@ function PlanList({
 /** One clear next action for the person, whatever state the company is in. */
 function NextStep({
   plan,
-  documents,
   processed,
   uploadButton,
   onStart,
@@ -417,8 +418,8 @@ function NextStep({
   documentsChanged,
 }: {
   plan: PlanRunDetail | null;
-  documents: number;
   processed: number;
+  /** Present when uploading is the next step. */
   uploadButton: ReactNode;
   onStart: () => void;
   busy: boolean;
@@ -428,7 +429,7 @@ function NextStep({
   let detail: string;
   let action: ReactNode = null;
 
-  if (!plan && documents === 0) {
+  if (uploadButton) {
     title = "Upload the company's documents";
     detail = "Annual reports, interim results or prospectuses. The agents read them first.";
     action = uploadButton;
@@ -460,7 +461,7 @@ function NextStep({
         : "Approving it starts the next stage.";
     } else if (current && WORKING.has(current.status)) {
       title = `The agents are working on the ${label.toLowerCase()}`;
-      detail = "Follow them in the agent panel; you will review the result here.";
+      detail = "Follow them under Agent activity; you will review the result here.";
     } else {
       title = `Continue with the ${label.toLowerCase()}`;
       detail = "Open the stage to run it again or review it.";

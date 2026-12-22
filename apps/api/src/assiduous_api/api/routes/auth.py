@@ -122,7 +122,6 @@ async def complete_signup(
             settings,
             token=body.signup_token,
             full_name=body.full_name,
-            organisation_name=body.organisation_name,
             password=body.password,
             now=datetime.now(UTC),
         )

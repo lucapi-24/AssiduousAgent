@@ -9,7 +9,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from assiduous_api.core.config import Settings
-from assiduous_api.models import EmailVerification, User, UserRole
+from assiduous_api.models import EmailVerification, Organisation, User, UserRole
 
 from .conftest import PASSWORD, Outbox, make_user
 
@@ -71,7 +71,6 @@ async def test_full_signup_creates_admin_in_new_organisation(
         json={
             "signup_token": token,
             "full_name": "New Person",
-            "organisation_name": "Acme Ltd",
             "password": NEW_PASSWORD,
         },
     )
@@ -84,6 +83,9 @@ async def test_full_signup_creates_admin_in_new_organisation(
         assert user is not None
         assert user.email == EMAIL.lower()
         assert user.role == UserRole.ADMIN
+        organisation = await session.get(Organisation, user.organisation_id)
+        assert organisation is not None
+        assert organisation.name == "New Person's workspace"
 
     login = await client.post("/auth/login", json={"email": EMAIL, "password": NEW_PASSWORD})
     assert login.status_code == 200
@@ -94,7 +96,6 @@ async def test_full_signup_creates_admin_in_new_organisation(
         json={
             "signup_token": token,
             "full_name": "Someone Else",
-            "organisation_name": "Evil Ltd",
             "password": NEW_PASSWORD,
         },
     )
@@ -199,7 +200,7 @@ async def test_weak_password_can_be_retried(client: httpx.AsyncClient, outbox: O
         "/auth/signup/verify", json={"email": EMAIL, "code": code_in(outbox)}
     )
     token = verified.json()["signup_token"]
-    body = {"signup_token": token, "full_name": "N P", "organisation_name": "Acme"}
+    body = {"signup_token": token, "full_name": "N P"}
     weak = await client.post("/auth/signup/complete", json={**body, "password": "short"})
     assert weak.status_code == 422
     assert "at least 12" in weak.json()["detail"]

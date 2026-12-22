@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 
-import { Button, ErrorText } from "./ui";
+import { PasswordField } from "./password-field";
+import { Button, ErrorText, INPUT } from "./ui";
 
 export const MIN_PASSWORD_LENGTH = 12;
 
@@ -40,9 +41,6 @@ async function post(step: string, payload: Record<string, string>): Promise<Resu
   const error = retryAfter > 0 ? `${detail} Try again in ${formatWait(retryAfter)}.` : detail;
   return { ok: false, error, retryAfter };
 }
-
-const INPUT =
-  "min-h-10 rounded-lg border border-zinc-300 px-3 py-2 focus:border-brand focus:outline-2 focus:outline-brand-soft";
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -124,7 +122,6 @@ export function SignupForm() {
     setError(null);
     const result = await post("complete", {
       full_name: String(form.get("full_name") ?? "").trim(),
-      organisation_name: String(form.get("organisation_name") ?? "").trim(),
       password,
     });
     if (result.ok) {
@@ -223,41 +220,26 @@ export function SignupForm() {
           <Field label="Your name">
             <input name="full_name" required maxLength={200} autoComplete="name" className={INPUT} />
           </Field>
-          <Field label="Organisation">
-            <input
-              name="organisation_name"
-              required
-              maxLength={200}
-              autoComplete="organization"
-              className={INPUT}
-            />
-          </Field>
           {/* Lets password managers save the new credentials against the e-mail. */}
           <input type="hidden" name="username" autoComplete="username" value={email} readOnly />
-          <Field label="Password">
-            <input
-              name="password"
-              type="password"
-              required
-              minLength={MIN_PASSWORD_LENGTH}
-              maxLength={128}
-              autoComplete="new-password"
-              aria-describedby="password-hint"
-              className={INPUT}
-            />
-          </Field>
+          <PasswordField
+            label="Password"
+            name="password"
+            required
+            minLength={MIN_PASSWORD_LENGTH}
+            maxLength={128}
+            autoComplete="new-password"
+            aria-describedby="password-hint"
+          />
           <p id="password-hint" className="-mt-2 text-xs text-zinc-500">
             At least {MIN_PASSWORD_LENGTH} characters. A short phrase is easy to remember.
           </p>
-          <Field label="Repeat password">
-            <input
-              name="confirm"
-              type="password"
-              required
-              autoComplete="new-password"
-              className={INPUT}
-            />
-          </Field>
+          <PasswordField
+            label="Repeat password"
+            name="confirm"
+            required
+            autoComplete="new-password"
+          />
           <ErrorText error={error} />
           <Button type="submit" disabled={busy}>
             {busy ? "Creating account…" : "Create account"}

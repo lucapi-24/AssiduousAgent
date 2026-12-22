@@ -1,11 +1,5 @@
-"use client";
-
-import { api } from "@/lib/client";
 import { humanise } from "@/lib/format";
-import type { StageId } from "@/lib/pipeline";
 import type { AgentEvent } from "@/lib/types";
-
-import { usePoll } from "./use-poll";
 
 function summary(payload: Record<string, unknown>): string {
   return Object.entries(payload)
@@ -38,13 +32,4 @@ export function EventsFeed({ events }: { events: AgentEvent[] }) {
       ))}
     </ol>
   );
-}
-
-/** One stage's activity, followed live while the stage works. */
-export function StageEvents({ planId, stage, live }: { planId: string; stage: StageId; live: boolean }) {
-  const { data } = usePoll(
-    () => api<AgentEvent[]>(`/plan-runs/${planId}/stages/${stage}/events`),
-    { active: () => live, intervalMs: 1500 },
-  );
-  return <EventsFeed events={data ?? []} />;
 }

@@ -51,7 +51,6 @@ describe("SignupForm", () => {
     await screen.findByLabelText("Password");
 
     fireEvent.change(screen.getByLabelText("Your name"), { target: { value: "A Person" } });
-    fireEvent.change(screen.getByLabelText("Organisation"), { target: { value: "Acme" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "a long passphrase" } });
     fireEvent.change(screen.getByLabelText("Repeat password"), {
       target: { value: "a long passphrase" },
@@ -65,7 +64,7 @@ describe("SignupForm", () => {
       ["/api/signup/verify", { email: "a@example.com", code: "123456" }],
       [
         "/api/signup/complete",
-        { full_name: "A Person", organisation_name: "Acme", password: "a long passphrase" },
+        { full_name: "A Person", password: "a long passphrase" },
       ],
     ]);
   });
@@ -94,7 +93,6 @@ describe("SignupForm", () => {
     fireEvent.click(screen.getByRole("button", { name: "Verify" }));
     const password = await screen.findByLabelText("Password");
     fireEvent.change(screen.getByLabelText("Your name"), { target: { value: "A" } });
-    fireEvent.change(screen.getByLabelText("Organisation"), { target: { value: "B" } });
     fireEvent.change(password, { target: { value: "short" } });
     fireEvent.change(screen.getByLabelText("Repeat password"), { target: { value: "short" } });
     fireEvent.submit(password.closest("form")!);

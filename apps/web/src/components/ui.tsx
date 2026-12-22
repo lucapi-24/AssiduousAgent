@@ -8,6 +8,10 @@ const VARIANTS: Record<Variant, string> = {
   danger: "bg-red-600 text-white hover:bg-red-700",
 };
 
+/** The look of every text box in the account forms. */
+export const INPUT =
+  "min-h-10 rounded-lg border border-zinc-300 px-3 py-2 focus:border-brand focus:outline-2 focus:outline-brand-soft";
+
 export function Button({
   variant = "primary",
   className = "",

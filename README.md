@@ -285,8 +285,8 @@ The Next.js app is a thin backend-for-frontend over the API:
   a Bearer header. It rejects cross-origin writes and paths that try to leave `/api/v1`.
   `API_URL` is read at runtime, so one image works in every environment.
 - **Pages:** companies → a company (upload PDFs, follow extraction per document, start a plan)
-  → a plan: the six stages with their status, the agent activity feed (polled while a stage
-  runs), the 3-year historicals (P&L, balance sheet, cash flow, KPIs, checks, plugs; click a
+  → a plan: the six stages with their status, the agent activity feed (open and polled
+  while a stage runs, folded to one line afterwards), the 3-year historicals (P&L, balance sheet, cash flow, KPIs, checks, plugs; click a
   line to see its source quote and override it) and the drivers (value, method, citations,
   "model judgement" flag, override with a reason and history) and the forecast (funding need
   and runway tiles, the checked commentary, the inputs per year with their origin, click to
@@ -301,7 +301,8 @@ The Next.js app is a thin backend-for-frontend over the API:
 ## Accounts and sign-up
 
 Anyone can create an account (turn it off with `SIGNUP_ENABLED=false`); it opens a new
-organisation with the person as its admin. `assiduous-admin create-user` still works for
+organisation with the person as its admin, named after them: the form does not ask for one, and
+the companies to model are added inside the app. `assiduous-admin create-user` still works for
 seeding.
 
 1. **E-mail.** `POST /auth/signup/code` e-mails a 6-digit code. The answer is the same

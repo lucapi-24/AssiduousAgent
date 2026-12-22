@@ -21,8 +21,8 @@ import type {
   StageRun,
 } from "@/lib/types";
 
+import { AgentActivity } from "./agent-activity";
 import { DriversView } from "./drivers-view";
-import { StageEvents } from "./events-feed";
 import { ForecastView } from "./forecast-view";
 import { HistoricalsView, type HistoricalOverride } from "./historicals-view";
 import { PipelineSteps } from "./pipeline-steps";
@@ -258,7 +258,13 @@ function StagePanel({
   const editable = stageRun.status === "awaiting_review" || stageRun.status === "approved";
   const payload = stageRun.output?.payload;
   return (
-    <div className="grid items-start gap-5 2xl:grid-cols-[minmax(0,1fr)_19rem]">
+    <>
+      <AgentActivity
+        key={`${stageRun.stage}-${stageRun.attempt}`}
+        planId={planId}
+        stage={stageRun.stage}
+        live={WORKING.has(stageRun.status)}
+      />
       <Card
         title={
           <span className="flex items-center gap-2">
@@ -316,16 +322,6 @@ function StagePanel({
           />
         )}
       </Card>
-      <aside aria-label="Agent" className="2xl:sticky 2xl:top-6">
-      <Card title="Agent activity">
-        <StageEvents
-          key={`${stageRun.stage}-${stageRun.attempt}`}
-          planId={planId}
-          stage={stageRun.stage}
-          live={WORKING.has(stageRun.status)}
-        />
-      </Card>
-      </aside>
-    </div>
+    </>
   );
 }

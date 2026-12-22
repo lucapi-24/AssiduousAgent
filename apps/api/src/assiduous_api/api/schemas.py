@@ -49,7 +49,6 @@ class SignupVerifyResponse(BaseModel):
 class SignupCompleteRequest(BaseModel):
     signup_token: str = Field(min_length=1, max_length=2048)
     full_name: str = Field(min_length=1, max_length=200)
-    organisation_name: str = Field(min_length=1, max_length=200)
     # The policy (length, repetition, e-mail) is checked by the service with clear messages.
     password: str = Field(min_length=1, max_length=200)
 

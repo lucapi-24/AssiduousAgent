@@ -43,6 +43,21 @@ export const DownloadIcon = (props: IconProps) => (
   </Icon>
 );
 
+export const EyeIcon = (props: IconProps) => (
+  <Icon strokeWidth={1.4} {...props}>
+    <path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z" />
+    <circle cx="8" cy="8" r="2" />
+  </Icon>
+);
+
+export const EyeOffIcon = (props: IconProps) => (
+  <Icon strokeWidth={1.4} {...props}>
+    <path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z" />
+    <circle cx="8" cy="8" r="2" />
+    <path d="M2.5 13.5l11-11" />
+  </Icon>
+);
+
 /** The product mark: a plain triangle in the brand red. */
 export function BrandMark({ className = "" }: { className?: string }) {
   return (
