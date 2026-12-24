@@ -1,6 +1,6 @@
 # 5. A fair queue in Postgres, with Redis as the doorbell
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-22
 
 ## Context

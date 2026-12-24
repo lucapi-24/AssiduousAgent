@@ -1,6 +1,6 @@
 # 4. One VM, deployed from GitHub Actions
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-22
 
 ## Context

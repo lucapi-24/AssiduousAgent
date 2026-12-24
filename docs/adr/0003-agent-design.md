@@ -205,3 +205,10 @@ planner agent. Adding a stage means adding a state and its checks, not re-prompt
 - People edit the narrative, not the numbers. Numbers change through overrides in the stage
   that owns them, which keeps one source of truth and an audit trail per figure.
 
+## What changed from this design
+
+- **No stage uses a tool loop.** Section 3 planned one for the assumptions; one structured call was
+  enough. The model never chooses a tool: code runs them around each call.
+- **Progress is polled, not streamed over SSE** (section 1). See [ADR 5](0005-fair-queue-in-postgres.md).
+- **Failed checks go to the person, not back to the model** (section 4). Only invalid driver
+  proposals and commentary are sent back once.
